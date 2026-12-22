@@ -1,0 +1,14 @@
+{
+  "domain": "quests",
+  "name": "Quests",
+  "after_dependencies": ["frontend", "lovelace"],
+  "codeowners": ["@EvelynLimaB"],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/EvelynLimaB/quests",
+  "integration_type": "hub",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/EvelynLimaB/quests/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

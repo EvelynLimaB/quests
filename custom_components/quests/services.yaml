@@ -1,0 +1,24 @@
+enviar:
+  name: Enviar quest
+  description: Cria uma quest para uma pessoa ou para o Mural.
+concluir:
+  name: Concluir quest
+  description: Marca uma quest como concluida (dona da lista ou qualquer pessoa no Mural).
+editar:
+  name: Editar quest
+  description: Edita texto e prazo de uma quest (so quem enviou).
+apagar:
+  name: Apagar quest
+  description: Remove uma quest (so quem enviou).
+aprovar:
+  name: Aprovar entrega
+  description: Aprova a entrega, paga moedas/mimo e remove a quest (so quem enviou).
+recusar:
+  name: Recusar entrega
+  description: Devolve a quest para needs_action (so quem enviou).
+resgatar_mimo:
+  name: Resgatar mimo
+  description: Marca um mimo como resgatado (so a dona).
+dar_bonus:
+  name: Dar recompensa sem quest
+  description: Da moedas e/ou mimo direto para outra pessoa.
