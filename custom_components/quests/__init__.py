@@ -15,6 +15,7 @@ from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.storage import Store
 
 from .const import (
     ARQUIVO_DASHBOARD,
@@ -25,6 +26,8 @@ from .const import (
     DOMAIN,
     ICONE_PAINEL,
     MARKER,
+    MAX_MOEDA,
+    MOEDA_PADRAO,
     TITULO_PAINEL,
     URL_PAINEL,
 )
@@ -60,6 +63,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     config = {**entry.data, **entry.options}
     backend = config.get("backend") or "local"
+    moeda = " ".join(str(config.get("moeda") or "").split())[:MAX_MOEDA].strip() or MOEDA_PADRAO
     pessoas = await resolver_pessoas(hass, config.get("notify_map") or {})
     if not pessoas:
         raise ConfigEntryNotReady("Nenhum usuario ativo no Home Assistant")
@@ -88,9 +92,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         info["mimos"] = listas["pessoas"][slug]["mimos"]
         pessoas_map[slug] = info
 
+    store = Store(hass, 1, f"{DOMAIN}_historico")
+    try:
+        carregado = await store.async_load() or {}
+    except Exception:  # noqa: BLE001
+        _LOGGER.warning("quests: não consegui carregar o histórico de entregas", exc_info=True)
+        carregado = {}
+    historico = list(carregado.get("entregas") or []) if isinstance(carregado, dict) else []
+
     dados: dict[str, Any] = {
         "entry_id": entry.entry_id,
         "backend": backend,
+        "moeda": moeda,
         "pessoas": pessoas_map,
         "mural": listas["mural"],
         "por_nome": {p["nome"].strip().casefold(): slug for slug, p in pessoas_map.items()},
@@ -98,6 +111,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "por_quests": {p["quests"]: slug for slug, p in pessoas_map.items()},
         "por_mimos": {p["mimos"]: slug for slug, p in pessoas_map.items()},
         "coins": {},
+        "historico": historico,
+        "historico_store": store,
     }
     dados["por_quests"][listas["mural"]] = "mural"
     base[entry.entry_id] = dados
@@ -203,33 +218,36 @@ def registrar_usuarios(hass: HomeAssistant) -> None:
 def _texto_dashboard(dados: dict[str, Any]) -> str:
     pessoas = list(dados["pessoas"].values())
     nomes = [p["nome"] for p in pessoas]
+    moeda = dados.get("moeda") or MOEDA_PADRAO
+    titulo_moeda = moeda[:1].upper() + moeda[1:]
     secoes: list[dict[str, Any]] = [
         {
             "type": "grid",
             "cards": [
                 {"type": "heading", "heading": "Nova quest", "heading_style": "title", "icon": "mdi:sword-cross"},
-                {"type": "custom:quests-integracao-form", "tipo": "quest", "pessoas": nomes},
+                {"type": "custom:quests-integracao-form", "tipo": "quest", "pessoas": nomes, "moeda": moeda},
             ],
         },
         {
             "type": "grid",
             "cards": [
                 {"type": "heading", "heading": "Recompensa sem quest", "heading_style": "title", "icon": "mdi:gift-outline"},
-                {"type": "custom:quests-integracao-form", "tipo": "bonus", "pessoas": nomes},
+                {"type": "custom:quests-integracao-form", "tipo": "bonus", "pessoas": nomes, "moeda": moeda},
             ],
         },
     ]
     for p in pessoas:
         cards: list[dict[str, Any]] = [
             {"type": "heading", "heading": p["nome"], "heading_style": "title", "icon": "mdi:account"},
-            {"type": "tile", "entity": f"sensor.quests_{p['slug']}_moedas", "name": "Moedas", "icon": "mdi:circle-multiple"},
-            {"type": "custom:quests-integracao-list", "entity": p["quests"], "pessoa": p["nome"], "title": "Quests"},
+            {"type": "tile", "entity": f"sensor.quests_{p['slug']}_moedas", "name": titulo_moeda, "icon": "mdi:circle-multiple"},
+            {"type": "custom:quests-integracao-list", "entity": p["quests"], "pessoa": p["nome"], "title": "Quests", "moeda": moeda},
             {
                 "type": "custom:quests-integracao-list",
                 "entity": p["mimos"],
                 "pessoa": p["nome"],
                 "tipo": "mimos",
                 "title": "Mimos recebidos",
+                "moeda": moeda,
                 "visibility": [{"condition": "user", "users": [p["user_id"]]}],
             },
         ]
@@ -239,11 +257,31 @@ def _texto_dashboard(dados: dict[str, Any]) -> str:
             "type": "grid",
             "cards": [
                 {"type": "heading", "heading": "Mural", "heading_style": "title", "icon": "mdi:account-group"},
-                {"type": "custom:quests-integracao-list", "entity": dados["mural"], "pessoa": "Mural", "title": "Mural"},
+                {"type": "custom:quests-integracao-list", "entity": dados["mural"], "pessoa": "Mural", "title": "Mural", "moeda": moeda},
                 {
                     "type": "markdown",
                     "text_only": True,
-                    "content": "Tarefas abertas para qualquer uma. Mural nao tem recompensa nem notificacao.",
+                    "content": "Tarefas abertas para qualquer uma. Mural não tem recompensa nem notificação.",
+                },
+            ],
+        }
+    )
+    secoes.append(
+        {
+            "type": "grid",
+            "cards": [
+                {"type": "heading", "heading": "Histórico", "heading_style": "title", "icon": "mdi:history"},
+                {
+                    "type": "markdown",
+                    "title": "Últimas entregas",
+                    "content": (
+                        "{% set itens = state_attr('sensor.quests_historico', 'entregas') or [] %}"
+                        "{% if itens %}"
+                        "{% for x in itens %}- {{ x }}\n{% endfor %}"
+                        "{% else %}"
+                        "Nenhuma entrega aprovada ainda."
+                        "{% endif %}"
+                    ),
                 },
             ],
         }

@@ -10,13 +10,16 @@ ICONE_PAINEL = "mdi:sword-cross"
 CARD_ARQUIVO = "quests-integracao-card.js"
 CARD_PATH = f"www/{CARD_ARQUIVO}"
 CARD_URL = f"/local/{CARD_ARQUIVO}"
-CARD_RESOURCE_URL = f"/local/{CARD_ARQUIVO}?v=3"
+CARD_RESOURCE_URL = f"/local/{CARD_ARQUIVO}?v=5"
 
 BACKEND_LOCAL = "local"
 BACKEND_CALDAV_PREFIX = "caldav:"
 
 NOTIFY_AUTO = "auto"
 NOTIFY_OFF = "-"
+
+MOEDA_PADRAO = "moedas"
+MAX_MOEDA = 30
 
 MAX_TEXTO = 200
 MAX_MIMO = 150

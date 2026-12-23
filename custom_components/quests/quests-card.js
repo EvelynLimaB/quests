@@ -1,11 +1,19 @@
-// Cartoes do painel Quests: custom:quests-integracao-list e custom:quests-integracao-form.
-// As acoes chamam os servicos quests.*, que repetem a checagem de permissao no
-// backend usando context.user_id. Nao ha nomes/ids fixos de pessoas aqui.
+// Cartões do painel Quests: custom:quests-integracao-list e custom:quests-integracao-form.
+// As ações chamam os serviços quests.*, que repetem a checagem de permissão no
+// backend usando context.user_id. Não há nomes/ids fixos de pessoas aqui.
 
 const esc = (s) =>
   String(s == null ? "" : s).replace(/[&<>"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])
   );
+
+const REPETE_TXT = { diaria: "todos os dias", semanal: "toda semana", mensal: "todo mês" };
+
+const hojeISO = () => {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+};
 
 const ESTILO = `
   :host { display: block; }
@@ -20,9 +28,11 @@ const ESTILO = `
   .titulo { font-size: 20px; font-weight: 500; margin: 2px 0 8px; }
   .linha { display: flex; align-items: flex-start; gap: 10px; padding: 9px 0; border-top: 1px solid var(--divider-color, rgba(255,255,255,.08)); }
   .linha:first-of-type { border-top: 0; padding-top: 4px; }
+  .linha.atrasada { border-left: 3px solid var(--error-color, #ff6b6b); padding-left: 8px; }
   .principal { flex: 1; min-width: 0; }
   .texto { font-size: 15px; line-height: 1.3; overflow-wrap: anywhere; }
   .meta { font-size: 12px; color: var(--secondary-text-color, #a0a0a0); margin-top: 3px; overflow-wrap: anywhere; }
+  .atrasada .meta { color: var(--error-color, #ff6b6b); }
   .feito .principal .texto { opacity: .45; text-decoration: line-through; }
   .feito .principal .meta { opacity: .55; }
   .acoes { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
@@ -41,7 +51,7 @@ const ESTILO = `
   .edit, .form { display: flex; flex-direction: column; gap: 7px; width: 100%; }
   .campo { display: flex; flex-direction: column; gap: 3px; }
   .campo label { font-size: 12px; color: var(--secondary-text-color, #a0a0a0); }
-  .edit input, .form input, .form select {
+  .edit input, .edit select, .form input, .form select {
     font: inherit; font-size: 14px; padding: 8px 10px; border-radius: 8px; width: 100%; box-sizing: border-box;
     background: var(--secondary-background-color, rgba(255,255,255,.06));
     color: var(--primary-text-color, #e1e1e1);
@@ -65,21 +75,26 @@ class QuestsListCard extends HTMLElement {
     this._editing = null;
     this._editTexto = "";
     this._editData = "";
+    this._editMoedas = "";
+    this._editMimo = "";
+    this._editRepetir = "";
     this._confirm = null;
     this._confirmAcao = null;
     this._lastKey = "";
     this.shadowRoot.addEventListener("click", (ev) => this._click(ev));
     this.shadowRoot.addEventListener("input", (ev) => this._input(ev));
+    this.shadowRoot.addEventListener("change", (ev) => this._input(ev));
   }
 
   setConfig(config) {
     if (!config || !config.entity) {
-      throw new Error("quests-integracao-list: 'entity' e obrigatorio");
+      throw new Error("quests-integracao-list: 'entity' é obrigatório");
     }
     this._cfg = config;
     this._tipo = config.tipo === "mimos" || /^todo\.mimos_/.test(config.entity) ? "mimos" : "quests";
     this._dono = config.pessoa || "";
     this._titulo = config.title || (this._tipo === "mimos" ? "Mimos recebidos" : "Quests");
+    this._moeda = String(config.moeda || "").trim() || "moedas";
     this._erro = "";
     this._itens = [];
     this._render();
@@ -118,6 +133,7 @@ class QuestsListCard extends HTMLElement {
       if (x.startsWith("moedas: ")) m.moedas = x.slice(8).trim();
       else if (x.startsWith("mimo: ")) m.mimo = x.slice(6).trim();
       else if (x.startsWith("icone: ")) m.icone = x.slice(7).trim();
+      else if (x.startsWith("repete: ")) m.repete = x.slice(8).trim();
     }
     return m;
   }
@@ -137,6 +153,10 @@ class QuestsListCard extends HTMLElement {
     return m ? `${m[3]}/${m[2]}/${m[1]}` : String(v || "");
   }
 
+  _tituloMoeda() {
+    return this._moeda.charAt(0).toUpperCase() + this._moeda.slice(1);
+  }
+
   async _load() {
     if (!this._hass || !this._cfg || this._loading) return;
     this._loading = true;
@@ -152,7 +172,7 @@ class QuestsListCard extends HTMLElement {
       this._itens = itens;
       this._erro = "";
     } catch (e) {
-      this._erro = "Nao foi possivel carregar a lista.";
+      this._erro = "Não foi possível carregar a lista.";
     } finally {
       this._loading = false;
       this._render();
@@ -167,7 +187,7 @@ class QuestsListCard extends HTMLElement {
     try {
       await this._hass.callService("quests", servico, dados);
     } catch (e) {
-      this._erro = (e && e.message) ? String(e.message).replace(/^.*?:\s*/, "") : "Nao deu para concluir a acao.";
+      this._erro = (e && e.message) ? String(e.message).replace(/^.*?:\s*/, "") : "Não deu para concluir a ação.";
     }
     this._busy = false;
     this._render();
@@ -178,8 +198,12 @@ class QuestsListCard extends HTMLElement {
   _input(ev) {
     const el = ev.target;
     if (!el || !el.dataset) return;
-    if (el.dataset.campo === "texto") this._editTexto = el.value;
-    else if (el.dataset.campo === "prazo") this._editData = el.value;
+    const campo = el.dataset.campo;
+    if (campo === "texto") this._editTexto = el.value;
+    else if (campo === "prazo") this._editData = el.value;
+    else if (campo === "moedas") this._editMoedas = el.value;
+    else if (campo === "mimo") this._editMimo = el.value;
+    else if (campo === "repetir") this._editRepetir = el.value;
   }
 
   _click(ev) {
@@ -194,6 +218,10 @@ class QuestsListCard extends HTMLElement {
       this._confirm = null;
       this._editTexto = item ? item.summary : "";
       this._editData = item ? this._iso(item.due) : "";
+      const m = this._meta(item ? item.description || "" : "");
+      this._editMoedas = m.moedas || "";
+      this._editMimo = m.mimo || "";
+      this._editRepetir = m.repete || "";
       this._erro = "";
       this._render();
     } else if (acao === "cancelar") {
@@ -224,10 +252,21 @@ class QuestsListCard extends HTMLElement {
         this._render();
         return;
       }
+      const moedas = Math.max(0, Math.min(100, parseInt(this._editMoedas || "0", 10) || 0));
+      const mimo = String(this._editMimo || "").trim();
+      const repetir = String(this._editRepetir || "");
       this._editing = null;
       this._erro = "";
       this._render();
-      this._executar("editar", { lista: this._cfg.entity, uid, texto, prazo: this._editData || "" });
+      this._executar("editar", {
+        lista: this._cfg.entity,
+        uid,
+        texto,
+        prazo: this._editData || "",
+        moedas,
+        mimo,
+        repetir,
+      });
     } else if (acao === "concluir") {
       this._executar("concluir", { lista: this._cfg.entity, uid });
     }
@@ -257,18 +296,33 @@ class QuestsListCard extends HTMLElement {
     const m = this._meta(desc);
     const listaPessoa = this._dono !== "Mural";
     const temRecompensa = (m.moedas && Number(m.moedas) > 0) || !!m.mimo;
-    const aguardando = feito && listaPessoa && temRecompensa && !!remetente && remetente !== this._dono;
+    const temRepeticao = !!m.repete;
+    const aguardando = feito && listaPessoa && (temRecompensa || temRepeticao) && !!remetente && remetente !== this._dono;
     const podeConcluir = !feito && !!quem && (this._dono === "Mural" || quem === this._dono);
     const podeDecidir = aguardando && remetente === quem;
     const podeEditar = !feito && !!remetente && remetente === quem;
     const podeApagar = !!remetente && remetente === quem && (!feito || !aguardando);
 
     if (editando) {
+      const opcoesRepetir = `<option value="" ${!this._editRepetir ? "selected" : ""}>Não repete</option>` +
+        Object.keys(REPETE_TXT).map((k) => `<option value="${k}" ${this._editRepetir === k ? "selected" : ""}>${esc(REPETE_TXT[k])}</option>`).join("");
       return `<div class="linha">
         <div class="edit">
-          <input data-campo="texto" type="text" maxlength="200" value="${esc(this._editTexto || "")}" placeholder="O que fazer">
-          <input data-campo="prazo" type="date" value="${esc(this._editData || "")}">
-          <div class="meta">Prazo opcional (em branco = sem prazo). A recompensa nao muda.</div>
+          <div class="campo"><label>O que fazer</label>
+            <input data-campo="texto" type="text" maxlength="200" value="${esc(this._editTexto || "")}" placeholder="O que fazer"></div>
+          <div class="dupla">
+            <div class="campo"><label>${esc(this._tituloMoeda())}</label>
+              <input data-campo="moedas" type="number" min="0" max="100" step="1" value="${esc(this._editMoedas || "")}"></div>
+            <div class="campo"><label>Mimo</label>
+              <input data-campo="mimo" type="text" maxlength="150" value="${esc(this._editMimo || "")}" placeholder="Ex.: 1h de jogo"></div>
+          </div>
+          <div class="dupla">
+            <div class="campo"><label>Prazo</label>
+              <input data-campo="prazo" type="date" value="${esc(this._editData || "")}"></div>
+            <div class="campo"><label>Repetir</label>
+              <select data-campo="repetir">${opcoesRepetir}</select></div>
+          </div>
+          <div class="meta">Prazo em branco = sem prazo. Recompensa e repetição valem quando você envia para outra pessoa.</div>
           <div class="acoes">
             <button class="primario" data-acao="salvar" data-uid="${esc(item.uid)}">Salvar</button>
             <button class="ghost" data-acao="cancelar" data-uid="${esc(item.uid)}">Cancelar</button>
@@ -277,18 +331,21 @@ class QuestsListCard extends HTMLElement {
       </div>`;
     }
 
+    const iso = this._iso(item.due);
+    const atrasada = !feito && !!iso && iso < hojeISO();
     const partes = [];
     if (remetente) partes.push("De: " + remetente);
-    if (aguardando) partes.push("aguardando aprovacao");
+    if (aguardando) partes.push("aguardando aprovação");
     if (item.due) {
       const d = this._dataBR(item.due);
-      if (d) partes.push("ate " + d);
+      if (d) partes.push(atrasada ? "atrasada (até " + d + ")" : "até " + d);
     }
-    if (m.moedas) partes.push("+" + m.moedas + " moedas");
+    if (m.moedas) partes.push("+" + m.moedas + " " + this._moeda);
     if (m.mimo) partes.push("mimo: " + m.mimo);
+    if (m.repete) partes.push(REPETE_TXT[m.repete] || ("repete: " + m.repete));
     const meta = partes.map((x) => esc(x)).join(" · ");
 
-    const rotulo = { apagar: "Apagar", aprovar: "Confirmar aprovacao", recusar: "Confirmar recusa" }[this._confirmAcao] || "Confirmar";
+    const rotulo = { apagar: "Apagar", aprovar: "Confirmar aprovação", recusar: "Confirmar recusa" }[this._confirmAcao] || "Confirmar";
     const confirmarBtns = `<button class="primario" data-acao="confirmar" data-uid="${esc(item.uid)}">${rotulo}</button><button class="ghost" data-acao="cancelar" data-uid="${esc(item.uid)}">Cancelar</button>`;
 
     const btns = [];
@@ -314,7 +371,7 @@ class QuestsListCard extends HTMLElement {
       if (confirmando) btns.push(confirmarBtns);
       else btns.push(`<button class="perigo" data-acao="apagar" data-uid="${esc(item.uid)}">Apagar</button>`);
     }
-    return `<div class="linha ${feito ? "feito" : ""}">
+    return `<div class="linha ${feito ? "feito" : ""} ${atrasada ? "atrasada" : ""}">
       <div class="principal"><div class="texto">${esc(item.summary)}</div>${meta ? `<div class="meta">${meta}</div>` : ""}</div>
       ${btns.length ? `<div class="acoes">${btns.join("")}</div>` : ""}
     </div>`;
@@ -328,7 +385,16 @@ class QuestsListCard extends HTMLElement {
       return;
     }
     const todos = this._itens || [];
-    const ativos = todos.filter((i) => i.status === "needs_action");
+    const ordenar = (arr) =>
+      arr.slice().sort((a, b) => {
+        const da = this._iso(a.due);
+        const db = this._iso(b.due);
+        if (da && db) return da < db ? -1 : da > db ? 1 : 0;
+        if (da) return -1;
+        if (db) return 1;
+        return 0;
+      });
+    const ativos = ordenar(todos.filter((i) => i.status === "needs_action"));
     const feitos = this._tipo === "mimos" ? [] : todos.filter((i) => i.status !== "needs_action");
     const visiveis = this._tipo === "mimos" ? ativos : [...ativos, ...feitos];
     const linhas = visiveis.map((i) => this._linha(i, quem)).join("");
@@ -348,18 +414,19 @@ class QuestsFormCard extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this._hass = null;
     this._cfg = null;
-    this._estado = { texto: "", para: "", moedas: "", mimo: "", prazo: "", status: "", erro: "", busy: false };
+    this._estado = { texto: "", para: "", moedas: "", mimo: "", prazo: "", repetir: "", status: "", erro: "", busy: false };
     this.shadowRoot.addEventListener("click", (ev) => this._click(ev));
     this.shadowRoot.addEventListener("input", (ev) => this._input(ev));
     this.shadowRoot.addEventListener("change", (ev) => this._input(ev));
   }
 
   setConfig(config) {
-    if (!config) throw new Error("quests-integracao-form: config obrigatoria");
+    if (!config) throw new Error("quests-integracao-form: config obrigatória");
     this._cfg = config;
     this._tipo = config.tipo === "bonus" ? "bonus" : "quest";
     this._pessoas = Array.isArray(config.pessoas) ? config.pessoas.filter((p) => p && p !== "Mural") : [];
     this._titulo = config.title || (this._tipo === "bonus" ? "Recompensa sem quest" : "Nova quest");
+    this._moeda = String(config.moeda || "").trim() || "moedas";
     this._render();
   }
 
@@ -372,7 +439,7 @@ class QuestsFormCard extends HTMLElement {
   }
 
   getCardSize() {
-    return this._tipo === "bonus" ? 3 : 5;
+    return this._tipo === "bonus" ? 3 : 6;
   }
 
   _input(ev) {
@@ -395,7 +462,7 @@ class QuestsFormCard extends HTMLElement {
     st.status = "";
     if (!ehBonus && !texto) { st.erro = "Escreva o que fazer antes de enviar."; this._render(); return; }
     if (!para) { st.erro = ehBonus ? "Escolha para quem dar a recompensa." : "Escolha quem recebe."; this._render(); return; }
-    if (ehBonus && moedas <= 0 && !mimo) { st.erro = "Informe moedas e/ou mimo."; this._render(); return; }
+    if (ehBonus && moedas <= 0 && !mimo) { st.erro = "Informe " + this._moeda + " e/ou mimo."; this._render(); return; }
     st.busy = true;
     this._render();
     try {
@@ -405,12 +472,13 @@ class QuestsFormCard extends HTMLElement {
       } else {
         const payload = { texto, para, moedas, mimo };
         if (st.prazo) payload.prazo = st.prazo;
+        if (st.repetir) payload.repetir = st.repetir;
         await this._hass.callService("quests", "enviar", payload);
         st.status = `Quest enviada para ${para}.`;
       }
-      st.texto = ""; st.mimo = ""; st.moedas = ""; st.prazo = ""; st.para = "";
+      st.texto = ""; st.mimo = ""; st.moedas = ""; st.prazo = ""; st.para = ""; st.repetir = "";
     } catch (e) {
-      st.erro = (e && e.message) ? String(e.message).replace(/^.*?:\s*/, "") : "Nao deu para enviar.";
+      st.erro = (e && e.message) ? String(e.message).replace(/^.*?:\s*/, "") : "Não deu para enviar.";
     }
     st.busy = false;
     this._render();
@@ -434,8 +502,14 @@ class QuestsFormCard extends HTMLElement {
       ? ""
       : `<div class="campo"><label>Prazo (opcional)</label>
            <input data-campo="prazo" type="date" value="${esc(st.prazo || "")}"></div>`;
+    const campoRepetir = ehBonus
+      ? ""
+      : `<div class="campo"><label>Repetir</label>
+           <select data-campo="repetir">
+             <option value="" ${!st.repetir ? "selected" : ""}>Não repete</option>
+             ${Object.keys(REPETE_TXT).map((k) => `<option value="${k}" ${st.repetir === k ? "selected" : ""}>${esc(REPETE_TXT[k])}</option>`).join("")}
+           </select></div>`;
     const rotuloBotao = ehBonus ? "Dar recompensa" : "Enviar quest";
-    const icone = ehBonus ? "mdi:gift" : "mdi:send";
     this.shadowRoot.innerHTML = `<style>${ESTILO}</style>
       <div class="card">
         <div class="titulo">${esc(this._titulo)}</div>
@@ -445,12 +519,13 @@ class QuestsFormCard extends HTMLElement {
           <div class="campo"><label>${ehBonus ? "Para quem" : "Quem recebe"}</label>
             <select data-campo="para">${opcoesPara}</select></div>
           <div class="dupla">
-            <div class="campo"><label>Moedas</label>
+            <div class="campo"><label>${esc(this._moeda.charAt(0).toUpperCase() + this._moeda.slice(1))}</label>
               <input data-campo="moedas" type="number" min="0" max="100" step="1" placeholder="0" value="${esc(st.moedas || "")}"></div>
             <div class="campo"><label>Mimo (opcional)</label>
               <input data-campo="mimo" type="text" maxlength="150" placeholder="Ex.: 1h de jogo" value="${esc(st.mimo || "")}"></div>
           </div>
           ${campoPrazo}
+          ${campoRepetir}
           <div class="acoes">
             <button class="primario" data-acao="enviar" ${st.busy ? "disabled" : ""}>${st.busy ? "Enviando..." : rotuloBotao}</button>
           </div>
@@ -464,6 +539,6 @@ if (!customElements.get("quests-integracao-list")) customElements.define("quests
 if (!customElements.get("quests-integracao-form")) customElements.define("quests-integracao-form", QuestsFormCard);
 window.customCards = window.customCards || [];
 window.customCards.push(
-  { type: "quests-integracao-list", name: "Quests - lista", description: "Lista de quests/mimos com permissoes" },
-  { type: "quests-integracao-form", name: "Quests - formulario", description: "Formulario de nova quest ou recompensa" }
+  { type: "quests-integracao-list", name: "Quests - lista", description: "Lista de quests/mimos com permissões" },
+  { type: "quests-integracao-form", name: "Quests - formulário", description: "Formulário de nova quest ou recompensa" }
 );

@@ -29,8 +29,9 @@ moedas, serviços, painel e card.
 
 Depois de adicionar a integração:
 
-1. Escolha o backend e, para cada pessoa que já existe no HA, o aparelho de notificação
-   (pode deixar em Automático ou Desligado e mudar depois):
+1. Escolha o backend, o **nome das moedas** (padrão "moedas"; ex.: "Puppy Points") e, para
+   cada pessoa que já existe no HA, o aparelho de notificação (pode deixar em Automático ou
+   Desligado e mudar depois):
    - **Listas locais do Home Assistant (automático)**: cria as listas `Quests - Nome`,
      `Mimos - Nome` e `Mural` dentro do HA.
    - **CalDAV: <seu servidor>**: cria as coleções `quests_<slug>`, `mimos_<slug>` e
@@ -51,23 +52,34 @@ própria integração; a entry recarrega sozinha.
   deixar "Desligado". Quando um aparelho novo é registrado, a integração recarrega sozinha e
   passa a usá-lo.
 - **Listas**: `todo.quests_<slug>`, `todo.mimos_<slug>` e `todo.mural` (local ou CalDAV).
-- **Moedas**: `sensor.quests_<slug>_moedas`.
+- **Moedas**: `sensor.quests_<slug>_moedas`. O nome exibido é escolhido na configuração
+  (padrão "moedas"; ex.: "Puppy Points") e aparece no painel, nos formulários, no sensor e
+  nas notificações.
 - **Serviços** `quests.*`:
   - `enviar` — cria uma quest para uma pessoa ou para o Mural (`texto`, `para`, `moedas`,
-    `mimo`, `prazo`).
+    `mimo`, `prazo`, `repetir` = `diaria`, `semanal` ou `mensal`).
   - `concluir` — marca como concluída (só a dona da lista; qualquer pessoa no Mural).
-  - `editar` / `apagar` — só quem enviou.
-  - `aprovar` / `recusar` — só quem enviou, quando a quest tem recompensa e foi concluída.
-    Aprovar paga moedas, cria o mimo na lista da pessoa e remove a quest.
+  - `editar` — só quem enviou; edita texto, prazo, moedas, mimo e repetição.
+  - `apagar` — só quem enviou.
+  - `aprovar` / `recusar` — só quem enviou, quando a quest tem recompensa ou repetição e foi
+    concluída. Aprovar paga moedas, cria o mimo na lista da pessoa, registra no histórico,
+    remove a quest e recria a próxima ocorrência (com o prazo avançado) se ela repete.
   - `resgatar_mimo` — só a dona do mimo.
   - `dar_bonus` — moedas e/ou mimo direto para outra pessoa, sem quest.
+- **Histórico**: `sensor.quests_historico` (estado = quantas entregas aprovadas estão
+  guardadas; atributo `entregas` com as últimas 20, ex.: `22/12 22:34 — Comida 9: Lara → Eve
+  (+5 Puppy Points, mimo: pirulito)`), persistido em `.storage/quests_historico` e mostrado no
+  card **Últimas entregas** do painel.
 - **Painel** `/quests/quests` (arquivo `/config/quests-painel.yaml`, gerado; não editar à mão)
-  com formulário de nova quest, formulário de recompensa sem quest, placar de moedas, listas
-  de cada pessoa e Mural. Os mimos de cada pessoa só aparecem para ela.
+  com formulário de nova quest (incluindo **Repetir**), formulário de recompensa sem quest,
+  placar de moedas, listas de cada pessoa, Mural e histórico. Os mimos de cada pessoa só
+  aparecem para ela.
 - **Card** `/config/www/quests-integracao-card.js`, registrado como recurso Lovelace, com os
-  cartões `custom:quests-integracao-list` e `custom:quests-integracao-form`.
+  cartões `custom:quests-integracao-list` e `custom:quests-integracao-form`. A lista ordena por
+  prazo (mais próximo primeiro) e destaca quests atrasadas em vermelho.
 - **Notificações**: quando uma quest nova é enviada, a pessoa recebe uma notificação com o
-  botão **Concluir**; ao concluir, quem enviou recebe **Aprovar** / **Recusar**.
+  botão **Concluir**; ao concluir, quem enviou recebe **Aprovar** / **Recusar**; ao aprovar com
+  mimo, a dona recebe um botão **Resgatar mimo**.
 
 ## Permissões
 
@@ -85,7 +97,7 @@ custom_components/quests/
   config_flow.py   fluxo de configuração e opções
   listas.py        criação/resolução das listas (local_todo ou CalDAV)
   services.py      serviços quests.*, permissões e notificações
-  sensor.py        sensores de moedas
+  sensor.py        sensores de moedas e do histórico
   quests-card.js   cartões do painel
   const.py, manifest.json, services.yaml, strings.json
 ```

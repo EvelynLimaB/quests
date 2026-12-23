@@ -3,16 +3,17 @@
     "step": {
       "user": {
         "title": "Quests da casa",
-        "description": "Escolha onde guardar as listas. Todas as pessoas com usuario ativo no Home Assistant participam automaticamente: quando alguem novo for criado, as listas, as moedas e o painel dessa pessoa sao criados sozinhos.",
+        "description": "Escolha onde guardar as listas e como chamar as moedas (ex.: moedas, Puppy Points). Todas as pessoas com usuário ativo no Home Assistant participam automaticamente: quando alguém novo for criado, as listas, as moedas e o painel dessa pessoa são criados sozinhos.",
         "data": {
-          "backend": "Onde guardar as listas"
+          "backend": "Onde guardar as listas",
+          "moeda": "Nome das moedas (ex.: moedas, Puppy Points)"
         }
       },
       "aparelho": {
-        "title": "Aparelho de notificacao",
-        "description": "Onde avisar {pessoa} quando chegar uma quest ou uma entrega. Escolha o aparelho do app Home Assistant; se ainda nao instalou o app, deixe em Automatico e escolha depois em Configurar.",
+        "title": "Aparelho de notificação",
+        "description": "Onde avisar {pessoa} quando chegar uma quest ou uma entrega. Escolha o aparelho do app Home Assistant; se ainda não instalou o app, deixe em Automático e escolha depois em Configurar.",
         "data": {
-          "notify": "Aparelho de notificacao"
+          "notify": "Aparelho de notificação"
         }
       }
     },
@@ -20,40 +21,41 @@
       "sem_backend": "Escolha onde guardar as listas."
     },
     "abort": {
-      "already_configured": "Quests ja esta configurado.",
-      "single_instance_allowed": "Quests ja esta configurado."
+      "already_configured": "Quests já está configurado.",
+      "single_instance_allowed": "Quests já está configurado."
     }
   },
   "options": {
     "step": {
       "init": {
         "title": "Editar Quests",
-        "description": "Escolha onde guardar as listas. Participam todos os usuarios ativos do Home Assistant; pessoas novas entram sozinhas.",
+        "description": "Escolha onde guardar as listas e o nome das moedas. Participam todos os usuários ativos do Home Assistant; pessoas novas entram sozinhas.",
         "data": {
-          "backend": "Onde guardar as listas"
+          "backend": "Onde guardar as listas",
+          "moeda": "Nome das moedas (ex.: moedas, Puppy Points)"
         }
       },
       "aparelho": {
-        "title": "Aparelho de notificacao",
-        "description": "Onde avisar {pessoa}. Escolha o aparelho do app Home Assistant ou deixe Automatico para detectar pelo nome do usuario.",
+        "title": "Aparelho de notificação",
+        "description": "Onde avisar {pessoa}. Escolha o aparelho do app Home Assistant ou deixe Automático para detectar pelo nome do usuário.",
         "data": {
-          "notify": "Aparelho de notificacao"
+          "notify": "Aparelho de notificação"
         }
       }
     }
   },
   "issues": {
     "dashboard_nao_registrado": {
-      "title": "Quests: painel nao registrado automaticamente",
-      "description": "O arquivo {arquivo} foi gerado, mas o painel nao entrou na barra lateral sozinho. Adicione o bloco lovelace para {arquivo} ou reinicie o Home Assistant."
+      "title": "Quests: painel não registrado automaticamente",
+      "description": "O arquivo {arquivo} foi gerado, mas o painel não entrou na barra lateral sozinho. Adicione o bloco lovelace para {arquivo} ou reinicie o Home Assistant."
     },
     "listas_caldav_falharam": {
-      "title": "Quests: nao consegui criar as listas no CalDAV",
-      "description": "A integracao nao conseguiu criar ou encontrar as listas no CalDAV selecionado. Verifique a conexao/permissoes do CalDAV ou edite a integracao e escolha as listas locais do Home Assistant."
+      "title": "Quests: não consegui criar as listas no CalDAV",
+      "description": "A integração não conseguiu criar ou encontrar as listas no CalDAV selecionado. Verifique a conexão/permissões do CalDAV ou edite a integração e escolha as listas locais do Home Assistant."
     },
     "sem_notificacao": {
-      "title": "Quests: sem aparelho de notificacao para {pessoas}",
-      "description": "Instale o app do Home Assistant no celular dessas pessoas. Se o aparelho tiver um nome diferente do usuario, escolha o aparelho em Configurar -> Quests. O painel continua funcionando sem notificacoes."
+      "title": "Quests: sem aparelho de notificação para {pessoas}",
+      "description": "Instale o app do Home Assistant no celular dessas pessoas. Se o aparelho tiver um nome diferente do usuário, escolha o aparelho em Configurar -> Quests. O painel continua funcionando sem notificações."
     }
   }
 }
