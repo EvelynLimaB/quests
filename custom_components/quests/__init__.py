@@ -31,6 +31,12 @@ from .const import (
     TITULO_PAINEL,
     URL_PAINEL,
 )
+from .amigas import (
+    carregar_estado,
+    desregistrar_webhooks,
+    registrar_servicos as registrar_servicos_amigas,
+    registrar_webhooks,
+)
 from .listas import garantir_listas, resolver_pessoas
 from .services import registrar_eventos, registrar_servicos
 
@@ -42,6 +48,7 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 async def async_setup(hass: HomeAssistant, config) -> bool:
     hass.data.setdefault(DOMAIN, {})
     registrar_servicos(hass)
+    registrar_servicos_amigas(hass)
     registrar_eventos(hass)
     registrar_usuarios(hass)
     return True
@@ -58,6 +65,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if entry.unique_id != DOMAIN:
         hass.config_entries.async_update_entry(entry, unique_id=DOMAIN)
     registrar_servicos(hass)
+    registrar_servicos_amigas(hass)
     registrar_eventos(hass)
     registrar_usuarios(hass)
 
@@ -113,9 +121,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "coins": {},
         "historico": historico,
         "historico_store": store,
+        "casa": " ".join(str(getattr(hass.config, "location_name", "") or "").split())[:60]
+        or "Casa",
     }
+    dados.update(await carregar_estado(hass))
     dados["por_quests"][listas["mural"]] = "mural"
     base[entry.entry_id] = dados
+    registrar_webhooks(hass)
 
     await hass.config_entries.async_forward_entry_setups(entry, ["sensor"])
 
@@ -136,6 +148,7 @@ async def _async_opcoes_alteradas(hass: HomeAssistant, entry: ConfigEntry) -> No
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     ok = await hass.config_entries.async_unload_platforms(entry, ["sensor"])
     if ok:
+        desregistrar_webhooks(hass)
         base = hass.data.get(DOMAIN, {})
         base.pop(entry.entry_id, None)
     return ok
@@ -262,6 +275,19 @@ def _texto_dashboard(dados: dict[str, Any]) -> str:
                     "type": "markdown",
                     "text_only": True,
                     "content": "Tarefas abertas para qualquer uma. Mural não tem recompensa nem notificação.",
+                },
+            ],
+        }
+    )
+    secoes.append(
+        {
+            "type": "grid",
+            "cards": [
+                {"type": "heading", "heading": "Amigas", "heading_style": "title", "icon": "mdi:account-heart"},
+                {
+                    "type": "custom:quests-integracao-amigas",
+                    "casa": dados.get("casa") or "Casa",
+                    "moeda": moeda,
                 },
             ],
         }

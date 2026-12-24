@@ -10,7 +10,7 @@ ICONE_PAINEL = "mdi:sword-cross"
 CARD_ARQUIVO = "quests-integracao-card.js"
 CARD_PATH = f"www/{CARD_ARQUIVO}"
 CARD_URL = f"/local/{CARD_ARQUIVO}"
-CARD_RESOURCE_URL = f"/local/{CARD_ARQUIVO}?v=5"
+CARD_RESOURCE_URL = f"/local/{CARD_ARQUIVO}?v=6"
 
 BACKEND_LOCAL = "local"
 BACKEND_CALDAV_PREFIX = "caldav:"

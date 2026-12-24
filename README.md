@@ -14,6 +14,8 @@ moedas, serviços, painel e card.
 - Opcional: uma integração CalDAV já configurada no HA (ex.: Radicale).
 - Opcional: o app do Home Assistant no celular de cada pessoa (as notificações são detectadas
   sozinhas pelo serviço `mobile_app_<slug>*`).
+- Opcional: **Tailscale** (ou outro acesso HTTPS/HTTP) no Home Assistant de cada casa, só para
+  o recurso de **amigas** (mandar quests de um Home Assistant para o de outra pessoa).
 
 ## Instalar
 
@@ -66,17 +68,22 @@ própria integração; a entry recarrega sozinha.
     remove a quest e recria a próxima ocorrência (com o prazo avançado) se ela repete.
   - `resgatar_mimo` — só a dona do mimo.
   - `dar_bonus` — moedas e/ou mimo direto para outra pessoa, sem quest.
+  - `gerar_convite`, `revogar_convite`, `listar_amigas`, `adicionar_amiga`, `remover_amiga`
+    — convite de amiga e lista de amigas (ver **Amigas** abaixo).
+  - `enviar_amiga` — manda uma quest para o Home Assistant de uma amiga (`amiga`, `texto`,
+    `moedas`, `mimo`, `prazo`, `repetir`).
 - **Histórico**: `sensor.quests_historico` (estado = quantas entregas aprovadas estão
   guardadas; atributo `entregas` com as últimas 20, ex.: `22/12 22:34 — Comida 9: Lara → Eve
   (+5 Puppy Points, mimo: pirulito)`), persistido em `.storage/quests_historico` e mostrado no
   card **Últimas entregas** do painel.
 - **Painel** `/quests/quests` (arquivo `/config/quests-painel.yaml`, gerado; não editar à mão)
   com formulário de nova quest (incluindo **Repetir**), formulário de recompensa sem quest,
-  placar de moedas, listas de cada pessoa, Mural e histórico. Os mimos de cada pessoa só
-  aparecem para ela.
+  placar de moedas, listas de cada pessoa, Mural, **Amigas** e histórico. Os mimos de cada
+  pessoa só aparecem para ela.
 - **Card** `/config/www/quests-integracao-card.js`, registrado como recurso Lovelace, com os
-  cartões `custom:quests-integracao-list` e `custom:quests-integracao-form`. A lista ordena por
-  prazo (mais próximo primeiro) e destaca quests atrasadas em vermelho.
+  cartões `custom:quests-integracao-list`, `custom:quests-integracao-form` e
+  `custom:quests-integracao-amigas`. A lista ordena por prazo (mais próximo primeiro) e
+  destaca quests atrasadas em vermelho.
 - **Notificações**: quando uma quest nova é enviada, a pessoa recebe uma notificação com o
   botão **Concluir**; ao concluir, quem enviou recebe **Aprovar** / **Recusar**; ao aprovar com
   mimo, a dona recebe um botão **Resgatar mimo**.
@@ -87,7 +94,40 @@ Toda ação é conferida no backend pelo usuário autenticado (`context.user_id`
 
 - concluir: dona da lista (ou qualquer pessoa, no Mural);
 - editar, apagar, aprovar, recusar: só quem enviou (`De: <Nome>` na descrição do item);
-- resgatar mimo: só a dona.
+- resgatar mimo: só a dona;
+- quests recebidas de uma amiga (marcadas com `amiga: 1` na descrição): a dona da lista
+  conclui, aprova, recusa, edita e apaga, porque o remetente não é usuário local.
+
+## Amigas (outro Home Assistant)
+
+Dá para mandar uma quest para o Home Assistant de outra pessoa (outra casa, outro banco de
+dados). Cada instância continua com as suas listas, moedas, histórico e notificações; o que
+atravessa é só a quest.
+
+1. **No HA da amiga** (painel Quests → **Amigas**): ela preenche o endereço deste HA na tailnet
+   (ex.: `http://100.64.0.10:8123`, com o IP do Tailscale e a porta 8123), clica em **Gerar
+   convite** e copia o código `QST1...`. O código funciona como uma senha: quem tiver o código
+   pode mandar quests para ela. **Revogar** invalida o código na hora.
+2. **No seu HA**: cole o código em **Adicionar amiga**. A amiga aparece na lista e no
+   formulário **Enviar quest para amiga**.
+3. Ao enviar, o seu HA chama o webhook do HA dela (em `/api/webhook/quests_<token>`) com
+   assinatura HMAC-SHA256 e horário; o HA dela confere a assinatura, cria a quest na lista da
+   dona do convite (`De: <SeuNome> (amiga) | amiga: 1`) e avisa pelo aparelho dela. A entrega é
+   idempotente pelo id da mensagem.
+
+Detalhes:
+
+- **Rede**: as duas máquinas precisam se enxergar (ex.: as duas na mesma tailnet, ou a sua
+  com acesso ao IP Tailscale dela). O endereço do convite é o que o seu HA vai chamar; teste
+  abrindo esse endereço no navegador antes.
+- **Recompensa**: moedas e mimo são pagos pela instância que recebe, na moeda e no histórico
+  dela. O texto "(na moeda dela)" aparece no formulário para lembrar.
+- **Aprovação**: como o remetente não é usuário local, a dona da lista conclui e aprova ou
+  recusa (inclusive pelos botões da notificação). Ao aprovar, a quest paga moedas/mimo na casa
+  dela e, se repetir, recria a próxima ocorrência localmente.
+- **CalDAV compartilhado não é preciso**: cada casa pode usar listas locais ou o próprio
+  CalDAV. Só o HA que recebe precisa do webhook (dependência `webhook`, já carregada pelo HA).
+- O estado fica em `.storage/quests_amigas` (amigas, convites e ids recentes para não duplicar).
 
 ## Estrutura
 
@@ -97,6 +137,8 @@ custom_components/quests/
   config_flow.py   fluxo de configuração e opções
   listas.py        criação/resolução das listas (local_todo ou CalDAV)
   services.py      serviços quests.*, permissões e notificações
+  amigas.py        convite, webhook de entrada e envio de quest para outra instância
+  convites.py      codificação do convite e assinatura HMAC (só stdlib)
   sensor.py        sensores de moedas e do histórico
   quests-card.js   cartões do painel
   const.py, manifest.json, services.yaml, strings.json

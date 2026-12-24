@@ -22,3 +22,21 @@ resgatar_mimo:
 dar_bonus:
   name: Dar recompensa sem quest
   description: Dá moedas e/ou mimo direto para outra pessoa.
+gerar_convite:
+  name: Gerar convite de amiga
+  description: Gera o código de convite para outra casa te mandar quests (para a pessoa logada).
+revogar_convite:
+  name: Revogar convite de amiga
+  description: Invalida o convite de amiga da pessoa logada.
+listar_amigas:
+  name: Listar amigas
+  description: Lista as amigas adicionadas e se há convite ativo.
+adicionar_amiga:
+  name: Adicionar amiga
+  description: Adiciona uma amiga a partir do código de convite (QST1...).
+remover_amiga:
+  name: Remover amiga
+  description: Remove uma amiga pelo id ou nome.
+enviar_amiga:
+  name: Enviar quest para amiga
+  description: Manda uma quest para o Home Assistant de outra pessoa pelo webhook dela.

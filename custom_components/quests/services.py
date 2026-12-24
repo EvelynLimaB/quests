@@ -38,9 +38,11 @@ def _limpar_repetir(valor: Any) -> str:
 
 
 def _montar_desc(
-    remetente: str, moedas: int, mimo: str, repetir: str, permitir: bool
+    remetente: str, moedas: int, mimo: str, repetir: str, permitir: bool, remota: bool = False
 ) -> str:
     partes = [f"De: {remetente}"]
+    if remota:
+        partes.append("amiga: 1")
     if permitir:
         if moedas > 0:
             partes.append(f"moedas: {moedas}")
@@ -194,6 +196,16 @@ def _meta(desc: str, prefixo: str) -> str:
     return ""
 
 
+def _eh_remota(desc: str) -> bool:
+    """Quest recebida de outra instância (convite de amiga): sem remetente local."""
+    return _meta(desc, "amiga: ") == "1"
+
+
+def _limpar_remetente(valor: Any) -> str:
+    nome = " ".join(str(valor or "").replace("|", "/").split())[:40].strip()
+    return nome or "Amiga"
+
+
 def _moedas_desc(desc: str) -> int:
     try:
         return max(0, int(_meta(desc, "moedas: ") or 0))
@@ -285,8 +297,9 @@ async def _talvez_pedir_aprovacao(hass: HomeAssistant, dados: dict[str, Any], ow
     if item is None:
         return
     desc = item.get("description") or ""
-    sender_slug = dados["por_nome"].get(_remetente(desc).casefold())
-    if not sender_slug or sender_slug == owner:
+    remota = _eh_remota(desc)
+    sender_slug = None if remota else dados["por_nome"].get(_remetente(desc).casefold())
+    if not remota and (not sender_slug or sender_slug == owner):
         return
     moedas = _moedas_desc(desc)
     mimo = _meta(desc, "mimo: ")
@@ -301,6 +314,22 @@ async def _talvez_pedir_aprovacao(hass: HomeAssistant, dados: dict[str, Any], ow
     if repete:
         texto += f" Repete: {_REPETIR_TXT.get(repete, repete)}."
     mensagem = f"{texto} Aprovar?"
+    if remota:
+        # Sem remetente local: a própria dona aprova ou recusa a entrega.
+        await _notificar(
+            hass,
+            _notify(dados, owner),
+            "Quest de amiga concluída",
+            mensagem,
+            {
+                "clickAction": "/quests/quests",
+                "actions": [
+                    {"action": f"quest_aprovar__{owner}__{uid}", "title": "Aprovar entrega"},
+                    {"action": f"quest_recusar__{owner}__{uid}", "title": "Recusar"},
+                ],
+            },
+        )
+        return
     await _notificar(
         hass,
         _notify(dados, sender_slug),
@@ -325,11 +354,16 @@ async def _aprovar_item(hass: HomeAssistant, dados: dict[str, Any], owner: str, 
         return False
     desc = item.get("description") or ""
     sender_nome = _remetente(desc)
-    sender_slug = dados["por_nome"].get(sender_nome.casefold())
-    if not sender_slug or sender_slug == owner:
-        return False
-    if caller is not None and caller != sender_slug:
-        raise ServiceValidationError("Só quem enviou pode aprovar ou recusar.")
+    remota = _eh_remota(desc)
+    if remota:
+        if caller is not None and caller != owner:
+            raise ServiceValidationError("Só a dona da lista pode aprovar ou recusar esta quest.")
+    else:
+        sender_slug = dados["por_nome"].get(sender_nome.casefold())
+        if not sender_slug or sender_slug == owner:
+            return False
+        if caller is not None and caller != sender_slug:
+            raise ServiceValidationError("Só quem enviou pode aprovar ou recusar.")
     moedas = _moedas_desc(desc)
     mimo = _meta(desc, "mimo: ")
     repete = _meta(desc, "repete: ")
@@ -349,7 +383,10 @@ async def _aprovar_item(hass: HomeAssistant, dados: dict[str, Any], owner: str, 
                     mimo_uid = it.get("uid")
                     break
     owner_nome = _nome(dados, owner)
-    recado = f'{sender_nome} aprovou a entrega de "{summary}".'
+    if remota:
+        recado = f'Entrega de "{summary}" aprovada.'
+    else:
+        recado = f'{sender_nome} aprovou a entrega de "{summary}".'
     if moedas > 0:
         recado += f" +{moedas} {moeda}."
     if mimo:
@@ -382,11 +419,15 @@ async def _recusar_item(hass: HomeAssistant, dados: dict[str, Any], owner: str, 
         return False
     desc = item.get("description") or ""
     sender_nome = _remetente(desc)
-    sender_slug = dados["por_nome"].get(sender_nome.casefold())
-    if not sender_slug or sender_slug == owner:
-        return False
-    if caller is not None and caller != sender_slug:
-        raise ServiceValidationError("Só quem enviou pode aprovar ou recusar.")
+    if _eh_remota(desc):
+        if caller is not None and caller != owner:
+            raise ServiceValidationError("Só a dona da lista pode aprovar ou recusar esta quest.")
+    else:
+        sender_slug = dados["por_nome"].get(sender_nome.casefold())
+        if not sender_slug or sender_slug == owner:
+            return False
+        if caller is not None and caller != sender_slug:
+            raise ServiceValidationError("Só quem enviou pode aprovar ou recusar.")
     await _update_item(hass, lista, uid, status="needs_action")
     await _notificar(
         hass,
@@ -466,12 +507,19 @@ async def _svc_editar(hass: HomeAssistant, call: ServiceCall) -> None:
     if not texto or not uid:
         raise ServiceValidationError("Escreva o que fazer antes de salvar.")
     item = _achar_item(await _todo_items(hass, lista, ["needs_action", "completed"]), uid)
-    if item is None or not caller or dados["por_nome"].get(_remetente(item.get("description") or "").casefold()) != caller:
-        raise ServiceValidationError("Só quem enviou pode editar esta quest.")
-    desc = item.get("description") or ""
-    sender_nome = _remetente(desc)
+    desc = (item or {}).get("description") or ""
     owner = dados.get("por_quests", {}).get(lista)
-    permitir = owner not in (None, "mural", caller)
+    remota = _eh_remota(desc)
+    if remota:
+        permitido = bool(caller and caller == owner)
+    else:
+        permitido = bool(
+            caller and dados["por_nome"].get(_remetente(desc).casefold()) == caller
+        )
+    if item is None or not permitido:
+        raise ServiceValidationError("Só quem enviou pode editar esta quest.")
+    sender_nome = _remetente(desc)
+    permitir = remota or owner not in (None, "mural", caller)
     moedas = _moedas_desc(desc)
     mimo = _meta(desc, "mimo: ")
     repetir = _meta(desc, "repete: ")
@@ -481,7 +529,7 @@ async def _svc_editar(hass: HomeAssistant, call: ServiceCall) -> None:
         mimo = _limpar_mimo(call.data.get("mimo") or "")
     if "repetir" in call.data:
         repetir = _limpar_repetir(call.data.get("repetir"))
-    nova_desc = _montar_desc(sender_nome, moedas, mimo, repetir, permitir)
+    nova_desc = _montar_desc(sender_nome, moedas, mimo, repetir, permitir, remota)
     if prazo:
         await _update_item(hass, lista, uid, rename=texto, due_date=prazo, description=nova_desc)
     else:
@@ -494,7 +542,14 @@ async def _svc_apagar(hass: HomeAssistant, call: ServiceCall) -> None:
     dados = _entry_da_lista(hass, lista)
     caller = _ctx_slug(dados, call)
     item = _achar_item(await _todo_items(hass, lista, ["needs_action", "completed"]), uid)
-    if item is None or not caller or dados["por_nome"].get(_remetente(item.get("description") or "").casefold()) != caller:
+    if item is None or not caller:
+        raise ServiceValidationError("Só quem enviou pode apagar esta quest.")
+    desc = item.get("description") or ""
+    if _eh_remota(desc):
+        permitido = caller == dados.get("por_quests", {}).get(lista)
+    else:
+        permitido = dados["por_nome"].get(_remetente(desc).casefold()) == caller
+    if not permitido:
         raise ServiceValidationError("Só quem enviou pode apagar esta quest.")
     await _remove_item(hass, lista, uid)
 

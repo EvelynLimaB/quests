@@ -60,6 +60,17 @@ const ESTILO = `
   .edit input[type="date"], .form input[type="date"] { max-width: 190px; }
   .dupla { display: flex; gap: 8px; }
   .dupla .campo { flex: 1; }
+  .bloco { border-top: 1px solid var(--divider-color, rgba(255,255,255,.08)); padding-top: 10px; margin-top: 10px; display: flex; flex-direction: column; gap: 7px; }
+  .bloco:first-of-type { border-top: 0; margin-top: 0; padding-top: 0; }
+  .subtitulo { font-size: 14px; font-weight: 600; }
+  .bloco input, .bloco select, .bloco textarea {
+    font: inherit; font-size: 14px; padding: 8px 10px; border-radius: 8px; width: 100%; box-sizing: border-box;
+    background: var(--secondary-background-color, rgba(255,255,255,.06));
+    color: var(--primary-text-color, #e1e1e1);
+    border: 1px solid var(--divider-color, rgba(255,255,255,.25));
+  }
+  .bloco textarea { font-size: 12px; min-height: 64px; resize: vertical; overflow-wrap: anywhere; }
+  .amiga { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; font-size: 14px; }
 `;
 
 class QuestsListCard extends HTMLElement {
@@ -134,6 +145,7 @@ class QuestsListCard extends HTMLElement {
       else if (x.startsWith("mimo: ")) m.mimo = x.slice(6).trim();
       else if (x.startsWith("icone: ")) m.icone = x.slice(7).trim();
       else if (x.startsWith("repete: ")) m.repete = x.slice(8).trim();
+      else if (x.startsWith("amiga: ")) m.amiga = x.slice(7).trim();
     }
     return m;
   }
@@ -297,11 +309,13 @@ class QuestsListCard extends HTMLElement {
     const listaPessoa = this._dono !== "Mural";
     const temRecompensa = (m.moedas && Number(m.moedas) > 0) || !!m.mimo;
     const temRepeticao = !!m.repete;
+    const remota = m.amiga === "1";
+    const ehDona = listaPessoa && !!quem && quem === this._dono;
     const aguardando = feito && listaPessoa && (temRecompensa || temRepeticao) && !!remetente && remetente !== this._dono;
     const podeConcluir = !feito && !!quem && (this._dono === "Mural" || quem === this._dono);
-    const podeDecidir = aguardando && remetente === quem;
-    const podeEditar = !feito && !!remetente && remetente === quem;
-    const podeApagar = !!remetente && remetente === quem && (!feito || !aguardando);
+    const podeDecidir = aguardando && (remetente === quem || (remota && ehDona));
+    const podeEditar = !feito && !!remetente && (remetente === quem || (remota && ehDona));
+    const podeApagar = !!remetente && ((remetente === quem && (!feito || !aguardando)) || (remota && ehDona));
 
     if (editando) {
       const opcoesRepetir = `<option value="" ${!this._editRepetir ? "selected" : ""}>Não repete</option>` +
@@ -535,10 +549,321 @@ class QuestsFormCard extends HTMLElement {
   }
 }
 
+class QuestsAmigasCard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._hass = null;
+    this._cfg = null;
+    this._amigas = [];
+    this._convite = "";
+    this._temConvite = false;
+    this._copiado = false;
+    this._addConvite = "";
+    this._endereco = "";
+    this._remover = null;
+    this._erro = "";
+    this._status = "";
+    this._busy = false;
+    this._carregado = false;
+    this._estado = { texto: "", amiga: "", moedas: "", mimo: "", prazo: "", repetir: "" };
+    this.shadowRoot.addEventListener("click", (ev) => this._click(ev));
+    this.shadowRoot.addEventListener("input", (ev) => this._input(ev));
+    this.shadowRoot.addEventListener("change", (ev) => this._input(ev));
+  }
+
+  setConfig(config) {
+    if (!config) throw new Error("quests-integracao-amigas: config obrigatória");
+    this._cfg = config;
+    this._casa = String(config.casa || "").trim() || "Casa";
+    this._moeda = String(config.moeda || "").trim() || "moedas";
+    this._endereco = (typeof window !== "undefined" && window.location && window.location.origin) || "";
+    this._render();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (!this._cfg || this._carregado || !hass || !hass.callWS) return;
+    this._carregado = true;
+    this._carregar();
+  }
+
+  get hass() {
+    return this._hass;
+  }
+
+  connectedCallback() {
+    if (this._hass && this._cfg && !this._carregado) {
+      this._carregado = true;
+      this._carregar();
+    }
+  }
+
+  getCardSize() {
+    return 8;
+  }
+
+  _msgErro(e) {
+    return (e && e.message) ? String(e.message).replace(/^.*?:\s*/, "") : "Não deu para concluir a ação.";
+  }
+
+  async _servico(servico, dados, comResposta) {
+    if (comResposta) {
+      const res = await this._hass.callWS({
+        type: "call_service",
+        domain: "quests",
+        service: servico,
+        service_data: dados || {},
+        return_response: true,
+      });
+      return (res && res.response) || {};
+    }
+    return await this._hass.callService("quests", servico, dados || {});
+  }
+
+  async _carregar() {
+    if (!this._hass) return;
+    try {
+      const res = await this._servico("listar_amigas", {}, true);
+      if (Array.isArray(res.amigas)) this._amigas = res.amigas;
+      this._temConvite = !!res.convite_ativo;
+    } catch (e) {
+      this._erro = this._msgErro(e);
+    }
+    this._render();
+  }
+
+  _input(ev) {
+    const el = ev.target;
+    if (!el || !el.dataset) return;
+    const campo = el.dataset.campo;
+    if (!campo) return;
+    if (campo === "add-convite") this._addConvite = el.value;
+    else if (campo === "endereco") this._endereco = el.value;
+    else if (campo in this._estado) this._estado[campo] = el.value;
+  }
+
+  async _executar(fn) {
+    if (this._busy) return;
+    this._busy = true;
+    this._erro = "";
+    this._status = "";
+    this._render();
+    try {
+      await fn();
+    } catch (e) {
+      this._erro = this._msgErro(e);
+    }
+    this._busy = false;
+    this._render();
+  }
+
+  _click(ev) {
+    const el = ev.target && ev.target.closest ? ev.target.closest("[data-acao]") : null;
+    if (!el) return;
+    ev.preventDefault();
+    const acao = el.dataset.acao;
+    const id = el.dataset.id || "";
+    if (acao === "gerar-convite") {
+      this._executar(async () => {
+        const res = await this._servico(
+          "gerar_convite",
+          { endereco: String(this._endereco || "").trim(), nome: this._casa },
+          true
+        );
+        this._convite = res.codigo || "";
+        this._temConvite = true;
+        this._copiado = false;
+        this._status = "Convite gerado. Copie e mande só para a amiga.";
+      });
+    } else if (acao === "copiar-convite") {
+      const texto = this._convite;
+      if (!texto) return;
+      const feito = () => {
+        this._copiado = true;
+        this._status = "Convite copiado.";
+        this._render();
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(texto).then(feito).catch(() => {
+          this._status = "Selecione o código e copie.";
+          this._render();
+        });
+      } else {
+        this._status = "Selecione o código e copie.";
+        this._render();
+      }
+    } else if (acao === "revogar-convite") {
+      this._remover = "__convite__";
+      this._render();
+    } else if (acao === "confirmar-convite") {
+      this._remover = null;
+      this._executar(async () => {
+        await this._servico("revogar_convite", {}, false);
+        this._convite = "";
+        this._temConvite = false;
+        this._status = "Convite revogado. Quem tinha o código antigo não consegue mais te mandar quests.";
+      });
+    } else if (acao === "adicionar-amiga") {
+      const codigo = String(this._addConvite || "").trim();
+      if (!codigo) {
+        this._erro = "Cole o código de convite da amiga.";
+        this._render();
+        return;
+      }
+      this._executar(async () => {
+        const res = await this._servico("adicionar_amiga", { convite: codigo }, true);
+        this._addConvite = "";
+        this._status = "Amiga " + (res.nome || "") + " adicionada.";
+        await this._carregar();
+      });
+    } else if (acao === "remover-amiga") {
+      this._remover = id;
+      this._render();
+    } else if (acao === "confirmar-remover") {
+      this._remover = null;
+      this._executar(async () => {
+        await this._servico("remover_amiga", { amiga: id }, false);
+        this._status = "Amiga removida.";
+        await this._carregar();
+      });
+    } else if (acao === "cancelar") {
+      this._remover = null;
+      this._erro = "";
+      this._render();
+    } else if (acao === "enviar-amiga") {
+      const st = this._estado;
+      const texto = String(st.texto || "").trim();
+      const amiga = String(st.amiga || "").trim();
+      if (!texto) {
+        this._erro = "Escreva o que fazer antes de enviar.";
+        this._render();
+        return;
+      }
+      if (!amiga) {
+        this._erro = "Escolha a amiga que vai receber.";
+        this._render();
+        return;
+      }
+      const moedas = Math.max(0, Math.min(100, parseInt(st.moedas || "0", 10) || 0));
+      const mimo = String(st.mimo || "").trim();
+      const payload = { amiga, texto, moedas, mimo };
+      if (st.prazo) payload.prazo = st.prazo;
+      if (st.repetir) payload.repetir = st.repetir;
+      this._executar(async () => {
+        await this._servico("enviar_amiga", payload, false);
+        const nome = (this._amigas.find((a) => a.id === amiga) || {}).nome || amiga;
+        this._status = "Quest enviada para " + nome + ".";
+        st.texto = "";
+        st.moedas = "";
+        st.mimo = "";
+        st.prazo = "";
+        st.repetir = "";
+      });
+    }
+  }
+
+  _render() {
+    if (!this._cfg) return;
+    const st = this._estado;
+    const amigas = this._amigas || [];
+    const tituloMoeda = this._moeda.charAt(0).toUpperCase() + this._moeda.slice(1);
+    const opcoesAmiga =
+      `<option value="">Escolha a amiga</option>` +
+      amigas
+        .map((a) => `<option value="${esc(a.id)}" ${st.amiga === a.id ? "selected" : ""}>${esc(a.nome)}</option>`)
+        .join("");
+    const campoEnvio = amigas.length
+      ? `<div class="form">
+           <div class="campo"><label>O que fazer</label>
+             <input data-campo="texto" type="text" maxlength="200" placeholder="Ex.: Regar as plantas" value="${esc(st.texto || "")}"></div>
+           <div class="campo"><label>Qual amiga</label>
+             <select data-campo="amiga">${opcoesAmiga}</select></div>
+           <div class="dupla">
+             <div class="campo"><label>${esc(tituloMoeda)} (na moeda dela)</label>
+               <input data-campo="moedas" type="number" min="0" max="100" step="1" placeholder="0" value="${esc(st.moedas || "")}"></div>
+             <div class="campo"><label>Mimo (opcional)</label>
+               <input data-campo="mimo" type="text" maxlength="150" value="${esc(st.mimo || "")}"></div>
+           </div>
+           <div class="dupla">
+             <div class="campo"><label>Prazo (opcional)</label>
+               <input data-campo="prazo" type="date" value="${esc(st.prazo || "")}"></div>
+             <div class="campo"><label>Repetir</label>
+               <select data-campo="repetir">
+                 <option value="" ${!st.repetir ? "selected" : ""}>Não repete</option>
+                 ${Object.keys(REPETE_TXT)
+                   .map((k) => `<option value="${k}" ${st.repetir === k ? "selected" : ""}>${esc(REPETE_TXT[k])}</option>`)
+                   .join("")}
+               </select></div>
+           </div>
+           <div class="acoes">
+             <button class="primario" data-acao="enviar-amiga" ${this._busy ? "disabled" : ""}>${this._busy ? "Enviando..." : "Enviar para amiga"}</button>
+           </div>
+         </div>`
+      : `<div class="vazio">Adicione uma amiga com o convite dela para enviar quests.</div>`;
+    const botoesConvite =
+      this._remover === "__convite__"
+        ? `<button class="primario" data-acao="confirmar-convite">Confirmar revogação</button><button class="ghost" data-acao="cancelar">Cancelar</button>`
+        : this._convite
+          ? `<button data-acao="copiar-convite">${this._copiado ? "Copiado" : "Copiar convite"}</button><button class="perigo" data-acao="revogar-convite">Revogar</button>`
+          : `<button class="primario" data-acao="gerar-convite" ${this._busy ? "disabled" : ""}>${this._temConvite ? "Mostrar convite" : "Gerar convite"}</button>`;
+    const areaConvite = this._convite
+      ? `<textarea class="convite" readonly rows="3">${esc(this._convite)}</textarea>
+         <div class="meta">É como uma senha: mande só para a amiga. Quem tiver o código pode te mandar quests.</div>`
+      : "";
+    const listaAmigas = amigas.length
+      ? amigas
+          .map((a) => {
+            const confirmando = this._remover === a.id;
+            return `<div class="amiga">
+              <span>${esc(a.nome)}</span>
+              <span class="acoes">${
+                confirmando
+                  ? `<button class="primario" data-acao="confirmar-remover" data-id="${esc(a.id)}">Confirmar</button><button class="ghost" data-acao="cancelar">Cancelar</button>`
+                  : `<button class="perigo" data-acao="remover-amiga" data-id="${esc(a.id)}">Remover</button>`
+              }</span>
+            </div>`;
+          })
+          .join("")
+      : `<div class="vazio">Nenhuma amiga adicionada ainda.</div>`;
+    this.shadowRoot.innerHTML = `<style>${ESTILO}</style>
+      <div class="card">
+        <div class="titulo">Amigas</div>
+        ${this._erro ? `<div class="erro">${esc(this._erro)}</div>` : ""}
+        <div class="bloco">
+          <div class="subtitulo">Enviar quest para amiga</div>
+          ${campoEnvio}
+          <div class="meta">A recompensa é paga na moeda e no histórico da casa dela. Só ela conclui e aprova.</div>
+        </div>
+        <div class="bloco">
+          <div class="subtitulo">Seu convite</div>
+          <div class="campo"><label>Endereço deste Home Assistant na tailnet</label>
+            <input data-campo="endereco" type="text" value="${esc(this._endereco || "")}" placeholder="http://100.x.y.z:8123"></div>
+          <div class="meta">Use o endereço por onde a amiga alcança o seu HA (ex.: o IP do Tailscale e a porta 8123).</div>
+          <div class="acoes">${botoesConvite}</div>
+          ${areaConvite}
+        </div>
+        <div class="bloco">
+          <div class="subtitulo">Adicionar amiga</div>
+          <div class="campo"><label>Código de convite dela (QST1...)</label>
+            <input data-campo="add-convite" type="text" value="${esc(this._addConvite || "")}" placeholder="QST1..."></div>
+          <div class="acoes"><button class="primario" data-acao="adicionar-amiga" ${this._busy ? "disabled" : ""}>Adicionar amiga</button></div>
+        </div>
+        <div class="bloco">
+          <div class="subtitulo">Suas amigas</div>
+          ${listaAmigas}
+        </div>
+        ${this._status ? `<div class="ok">${esc(this._status)}</div>` : ""}
+      </div>`;
+  }
+}
+
 if (!customElements.get("quests-integracao-list")) customElements.define("quests-integracao-list", QuestsListCard);
 if (!customElements.get("quests-integracao-form")) customElements.define("quests-integracao-form", QuestsFormCard);
+if (!customElements.get("quests-integracao-amigas")) customElements.define("quests-integracao-amigas", QuestsAmigasCard);
 window.customCards = window.customCards || [];
 window.customCards.push(
   { type: "quests-integracao-list", name: "Quests - lista", description: "Lista de quests/mimos com permissões" },
-  { type: "quests-integracao-form", name: "Quests - formulário", description: "Formulário de nova quest ou recompensa" }
+  { type: "quests-integracao-form", name: "Quests - formulário", description: "Formulário de nova quest ou recompensa" },
+  { type: "quests-integracao-amigas", name: "Quests - amigas", description: "Convite, amigas e envio de quest para outra casa" }
 );
