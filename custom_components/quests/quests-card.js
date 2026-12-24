@@ -798,8 +798,14 @@ class QuestsAmigasCard extends HTMLElement {
           true
         );
         this._encontradas = Array.isArray(res.encontradas) ? res.encontradas : [];
+        const via =
+          res.origem === "localapi"
+            ? " via LocalAPI do Tailscale"
+            : res.origem === "tailscale_api"
+              ? " via API do Tailscale"
+              : "";
         this._status = this._encontradas.length
-          ? "Encontrei " + this._encontradas.length + " HA(s) com Quests na tailnet."
+          ? "Encontrei " + this._encontradas.length + " HA(s) com Quests na tailnet" + via + "."
           : "Nenhum HA com Quests respondeu nas portas " + String(this._tsPortasInput || "8123,8085") + ".";
       });
     } else if (acao === "pedir-encontrada") {
@@ -937,13 +943,13 @@ class QuestsAmigasCard extends HTMLElement {
       <div class="subtitulo">Busca automática na tailnet</div>
       <div class="meta">${
         this._tsConfigurado
-          ? "Token da API do Tailscale configurado neste HA."
-          : "Cole um token da API do Tailscale (admin.tailscale.com → Settings → Keys) para achar os outros HAs sozinho. Ele fica guardado só aqui."
+          ? "Token da API do Tailscale configurado neste HA. A busca tenta a LocalAPI do Tailscale primeiro e usa o token se precisar."
+          : "Sem token, a busca tenta a LocalAPI do Tailscale do host (quando acessível). Com um token da API (admin.tailscale.com → Settings → Keys) ela lista os nós pela api.tailscale.com; o token fica guardado só aqui."
       }</div>
       ${
         this._tsConfigurado
           ? ""
-          : `<div class="campo"><label>Token da API do Tailscale</label>
+          : `<div class="campo"><label>Token da API do Tailscale (opcional)</label>
              <input data-campo="ts-token" type="text" value="${esc(this._tsToken || "")}" placeholder="tskey-api-..." autocomplete="off"></div>`
       }
       <div class="campo"><label>Portas a testar (separadas por vírgula)</label>

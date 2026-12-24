@@ -51,7 +51,7 @@ recusar_pedido:
   description: Recusa um pedido de amizade pendente.
 configurar_tailscale:
   name: Configurar busca no Tailscale
-  description: Salva o token da API do Tailscale (e as portas a testar) para a busca automática de HAs na tailnet.
+  description: "Salva o token da API do Tailscale e/ou a URL da LocalAPI (e as portas a testar) para a busca automática de HAs na tailnet."
 buscar_amigas:
   name: Buscar HAs na tailnet
-  description: Lista os HAs com Quests na tailnet usando o token da API do Tailscale.
+  description: "Lista os HAs com Quests na tailnet pela LocalAPI do Tailscale (sem token, se acessível) ou pelo token da API."

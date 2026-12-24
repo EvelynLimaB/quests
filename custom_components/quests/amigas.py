@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import time
 import urllib.parse
@@ -19,7 +20,10 @@ from aiohttp import web
 from homeassistant.components import webhook
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.aiohttp_client import (
+    async_create_clientsession,
+    async_get_clientsession,
+)
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, MAX_MOEDAS, MAX_TEXTO
@@ -74,6 +78,16 @@ _MAX_PORTAS = 6
 _PORTAS_PADRAO = "8123,8085"
 _URL_TAILSCALE = "https://api.tailscale.com/api/v2/tailnet/-/devices"
 _ARQUIVO_STORE = f"{DOMAIN}_amigas"
+_HOST_LOCALAPI = "local-tailscaled.sock"
+_URLS_LOCALAPI = (
+    "http://100.100.100.100/localapi/v0/status",
+    "http://127.0.0.1:41112/localapi/v0/status",
+)
+_SOCKETS_LOCALAPI = (
+    "/run/tailscale/tailscaled.sock",
+    "/var/run/tailscale/tailscaled.sock",
+    "/var/run/tailscaled.socket",
+)
 
 
 def _parse_portas(valor: Any) -> list[int]:
@@ -104,6 +118,7 @@ def _dados_salvar(dados: dict[str, Any]) -> dict[str, Any]:
         "pedidos_vistos": (dados.get("pedidos_vistos") or [])[-_MAX_VISTOS:],
         "tailscale_token": dados.get("tailscale_token") or "",
         "tailscale_portas": dados.get("tailscale_portas") or "",
+        "localapi_url": dados.get("localapi_url") or "",
     }
 
 
@@ -166,6 +181,7 @@ async def carregar_estado(hass: HomeAssistant) -> dict[str, Any]:
         "pedidos_vistos": vistos,
         "tailscale_token": str(salvo.get("tailscale_token") or "") if isinstance(salvo, dict) else "",
         "tailscale_portas": str(salvo.get("tailscale_portas") or "") if isinstance(salvo, dict) else "",
+        "localapi_url": str(salvo.get("localapi_url") or "") if isinstance(salvo, dict) else "",
         "amigas_store": store,
     }
     if nova_instancia:
@@ -181,6 +197,17 @@ async def _salvar(hass: HomeAssistant, dados: dict[str, Any]) -> None:
         await store.async_save(_dados_salvar(dados))
     except Exception:  # noqa: BLE001
         _LOGGER.warning("quests: não consegui salvar as amigas", exc_info=True)
+
+
+def _amiga_existente(
+    amigas: list[dict[str, Any]], token: str, url: str = ""
+) -> dict[str, Any] | None:
+    por_token = next((a for a in amigas if a.get("token") == token), None)
+    if por_token is not None:
+        return por_token
+    if url:
+        return next((a for a in amigas if a.get("url") == url), None)
+    return None
 
 
 def _achar_amiga(dados: dict[str, Any], alvo: str) -> dict[str, Any] | None:
@@ -373,10 +400,11 @@ async def _processar_aceite(
     nome = limpar_nome(payload.get("nome"))
     pessoa = _limpar_curto(payload.get("pessoa"), 40, "Amiga")
     amigas = dados.setdefault("amigas", [])
-    existente = next((a for a in amigas if a.get("token") == outro_token), None)
+    existente = _amiga_existente(amigas, outro_token, url)
     if existente is not None:
         existente["nome"] = nome
         existente["url"] = url
+        existente["token"] = outro_token
         amiga = existente
     else:
         if len(amigas) >= _MAX_AMIGAS:
@@ -580,10 +608,11 @@ async def _svc_adicionar_amiga(hass: HomeAssistant, call: ServiceCall) -> dict[s
     except ValueError as err:
         raise ServiceValidationError(str(err)) from err
     amigas = dados.setdefault("amigas", [])
-    existente = next((a for a in amigas if a.get("token") == conv["token"]), None)
+    existente = _amiga_existente(amigas, conv["token"], conv["url"])
     if existente is not None:
         existente["nome"] = conv["nome"]
         existente["url"] = conv["url"]
+        existente["token"] = conv["token"]
         amiga = existente
     else:
         if len(amigas) >= _MAX_AMIGAS:
@@ -823,10 +852,11 @@ async def _svc_aceitar_pedido(hass: HomeAssistant, call: ServiceCall) -> dict[st
             "Confira se lá também está na 0.4.0 e tente de novo."
         )
     amigas = dados.setdefault("amigas", [])
-    existente = next((a for a in amigas if a.get("token") == pedido["token"]), None)
+    existente = _amiga_existente(amigas, pedido["token"], pedido["url"])
     if existente is not None:
         existente["nome"] = pedido["nome"]
         existente["url"] = pedido["url"]
+        existente["token"] = pedido["token"]
         amiga = existente
     else:
         if len(amigas) >= _MAX_AMIGAS:
@@ -882,11 +912,20 @@ async def _svc_configurar_tailscale(hass: HomeAssistant, call: ServiceCall) -> d
                 "Portas inválidas. Use números separados por vírgula (ex.: 8123,8085)."
             )
         dados["tailscale_portas"] = ",".join(str(p) for p in portas)
+    localapi_txt = str(call.data.get("localapi") or "").strip()
+    if localapi_txt:
+        try:
+            dados["localapi_url"] = normalizar_endereco(localapi_txt)
+        except ValueError as err:
+            raise ServiceValidationError(str(err)) from err
+    elif bool(call.data.get("limpar_localapi")):
+        dados.pop("localapi_url", None)
     await _salvar(hass, dados)
     return {
         "ok": True,
         "configurado": bool(dados.get("tailscale_token")),
         "portas": dados.get("tailscale_portas") or _PORTAS_PADRAO,
+        "localapi": dados.get("localapi_url") or "",
     }
 
 
@@ -920,19 +959,84 @@ async def _probar_instancia(
     return {"nome": limpar_nome(resposta.get("nome")), "url": url}
 
 
-async def _svc_buscar_amigas(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
-    dados = _entry_do_usuario(hass, call)
-    if not _ctx_slug(dados, call):
-        raise ServiceValidationError("Não foi possível identificar quem está buscando amigas.")
-    token_ts = str(dados.get("tailscale_token") or "").strip()
-    if not token_ts:
-        raise ServiceValidationError(
-            "Configure o token da API do Tailscale para buscar HAs na tailnet "
-            "(admin.tailscale.com → Settings → Keys)."
-        )
-    portas = _parse_portas(dados.get("tailscale_portas") or _PORTAS_PADRAO) or _parse_portas(
-        _PORTAS_PADRAO
-    )
+async def _ler_status_localapi(
+    sessao: Any, url: str
+) -> dict[str, Any] | None:
+    try:
+        async with sessao.get(
+            url,
+            headers={"Host": _HOST_LOCALAPI},
+            timeout=aiohttp.ClientTimeout(total=2),
+        ) as resp:
+            if resp.status != 200:
+                return None
+            texto = await resp.text()
+    except Exception:  # noqa: BLE001
+        return None
+    try:
+        dados = json.loads(texto)
+    except ValueError:
+        return None
+    if not isinstance(dados, dict) or ("Peer" not in dados and "BackendState" not in dados):
+        return None
+    return dados
+
+
+def _peers_do_status(dados: dict[str, Any]) -> list[dict[str, Any]]:
+    peers: list[dict[str, Any]] = []
+    for node in (dados.get("Peer") or {}).values():
+        if not isinstance(node, dict):
+            continue
+        if not node.get("Online", True):
+            continue
+        if str(node.get("OS") or "").lower() in ("android", "ios", "ipados", "visionos"):
+            continue
+        ips = [str(ip) for ip in (node.get("TailscaleIPs") or []) if str(ip).startswith("100.")]
+        if not ips:
+            continue
+        peers.append({"ip": ips[0], "os": str(node.get("OS") or ""), "online": True})
+    return peers
+
+
+async def _peers_localapi(hass: HomeAssistant, dados: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """LocalAPI do tailscaled, sem token: URL configurada, portas conhecidas ou socket local."""
+    sessao = async_get_clientsession(hass)
+    tentativas: list[str] = []
+    url_cfg = str(dados.get("localapi_url") or "").strip()
+    if url_cfg:
+        try:
+            tentativas.append(normalizar_endereco(url_cfg) + "/localapi/v0/status")
+        except ValueError:
+            pass
+    tentativas.extend(_URLS_LOCALAPI)
+    for url in tentativas:
+        status = await _ler_status_localapi(sessao, url)
+        if status is not None:
+            return _peers_do_status(status)
+    if hasattr(aiohttp, "UnixConnector"):
+        for caminho in _SOCKETS_LOCALAPI:
+            try:
+                existe = await hass.async_add_executor_job(os.path.exists, caminho)
+            except Exception:  # noqa: BLE001
+                existe = False
+            if not existe:
+                continue
+            try:
+                conn = aiohttp.UnixConnector(path=caminho)
+                sessao_unix = async_create_clientsession(hass, connector=conn)
+                status = await _ler_status_localapi(
+                    sessao_unix, f"http://{_HOST_LOCALAPI}/localapi/v0/status"
+                )
+            except Exception:  # noqa: BLE001
+                status = None
+            if status is not None:
+                return _peers_do_status(status)
+    return None
+
+
+async def _peers_api_tailscale(
+    hass: HomeAssistant, token_ts: str
+) -> tuple[list[dict[str, Any]], int]:
     sessao = async_get_clientsession(hass)
     try:
         async with sessao.get(
@@ -959,8 +1063,7 @@ async def _svc_buscar_amigas(hass: HomeAssistant, call: ServiceCall) -> dict[str
     devices = corpo.get("devices") if isinstance(corpo, dict) else None
     if not isinstance(devices, list):
         raise ServiceValidationError("Resposta inesperada da API do Tailscale.")
-    instancia = str(dados.get("instancia") or "")
-    tarefas = []
+    peers: list[dict[str, Any]] = []
     for dev in devices:
         if not isinstance(dev, dict):
             continue
@@ -969,13 +1072,40 @@ async def _svc_buscar_amigas(hass: HomeAssistant, call: ServiceCall) -> dict[str
         if str(dev.get("os") or "").lower() in ("android", "ios", "ipados", "visionos"):
             continue
         for ip in dev.get("addresses") or []:
-            if not str(ip).startswith("100."):
-                continue
-            for porta in portas:
-                tarefas.append(_probar_instancia(sessao, f"http://{ip}:{porta}", instancia))
-            break
+            if str(ip).startswith("100."):
+                peers.append({"ip": str(ip), "os": str(dev.get("os") or ""), "online": True})
+                break
+    return peers, len(devices)
+
+
+async def _svc_buscar_amigas(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
+    dados = _entry_do_usuario(hass, call)
+    if not _ctx_slug(dados, call):
+        raise ServiceValidationError("Não foi possível identificar quem está buscando amigas.")
+    portas = _parse_portas(dados.get("tailscale_portas") or _PORTAS_PADRAO) or _parse_portas(
+        _PORTAS_PADRAO
+    )
+    origem = "localapi"
+    peers = await _peers_localapi(hass, dados)
+    total = len(peers) if peers is not None else 0
+    if peers is None:
+        token_ts = str(dados.get("tailscale_token") or "").strip()
+        if not token_ts:
+            raise ServiceValidationError(
+                "Não consegui acessar a LocalAPI do Tailscale daqui e não há token da API "
+                "configurado. Cole um token em 'Token da API do Tailscale' ou digite o "
+                "endereço da amiga manualmente."
+            )
+        origem = "tailscale_api"
+        peers, total = await _peers_api_tailscale(hass, token_ts)
+    instancia = str(dados.get("instancia") or "")
+    sessao = async_get_clientsession(hass)
+    tarefas = []
+    for peer in peers:
+        for porta in portas:
+            tarefas.append(_probar_instancia(sessao, f"http://{peer['ip']}:{porta}", instancia))
     if not tarefas:
-        return {"encontradas": [], "dispositivos": len(devices)}
+        return {"encontradas": [], "dispositivos": total, "origem": origem}
     resultados = await asyncio.gather(*tarefas)
     achadas: list[dict[str, str]] = []
     vistos: set[str] = set()
@@ -985,7 +1115,7 @@ async def _svc_buscar_amigas(hass: HomeAssistant, call: ServiceCall) -> dict[str
         vistos.add(item["url"])
         achadas.append(item)
     achadas.sort(key=lambda x: x["nome"].casefold())
-    return {"encontradas": achadas, "dispositivos": len(devices)}
+    return {"encontradas": achadas, "dispositivos": total, "origem": origem}
 
 
 def registrar_servicos(hass: HomeAssistant) -> None:
@@ -1079,6 +1209,8 @@ def registrar_servicos(hass: HomeAssistant) -> None:
                 vol.Optional("token", default=""): str,
                 vol.Optional("portas", default=""): str,
                 vol.Optional("limpar_token", default=False): bool,
+                vol.Optional("localapi", default=""): str,
+                vol.Optional("limpar_localapi", default=False): bool,
             }
         ),
         supports_response=SupportsResponse.OPTIONAL,

@@ -75,9 +75,10 @@ própria integração; a entry recarrega sozinha.
   - `pedir_amiga` — pede amizade pelo endereço da outra casa na tailnet (`endereco`,
     `retorno` = o seu endereço na tailnet); `aceitar_pedido` / `recusar_pedido` — responde
     a um pedido pendente (`pedido` = id).
-  - `configurar_tailscale` — salva o token da API do Tailscale e as portas a testar
-    (`token`, `portas`, `limpar_token`); `buscar_amigas` — lista os HAs com Quests na
-    tailnet (`retorno` = o seu endereço) para pedir amizade com um clique.
+  - `configurar_tailscale` — salva o token da API do Tailscale, a URL da LocalAPI e as
+    portas a testar (`token`, `portas`, `limpar_token`, `localapi`, `limpar_localapi`);
+    `buscar_amigas` — lista os HAs com Quests na tailnet (`retorno` = o seu endereço)
+    para pedir amizade com um clique.
 - **Histórico**: `sensor.quests_historico` (estado = quantas entregas aprovadas estão
   guardadas; atributo `entregas` com as últimas 20, ex.: `22/12 22:34 — Comida 9: Lara → Eve
   (+5 Puppy Points, mimo: pirulito)`), persistido em `.storage/quests_historico` e mostrado no
@@ -114,14 +115,26 @@ atravessa é só a quest.
 
 As duas casas precisam se enxergar no Tailscale (mesma tailnet ou nó compartilhado).
 
-**Busca automática (com token da API do Tailscale):** em **Busca automática na tailnet**, cole
-um token de API do Tailscale (admin.tailscale.com → Settings → Keys; fica guardado só no seu
-HA e pode ser apagado no botão **Esquecer token**) e ajuste as portas a testar (padrão
-`8123,8085`). Clique em **Buscar HAs na tailnet**: o Quests lista os nós ativos (fora
-celulares) pela API, manda um "ping" de descoberta (`{"v":1,"tipo":"info"}` em
+**Busca automática:** em **Busca automática na tailnet**, ajuste as portas a testar (padrão
+`8123,8085`) e clique em **Buscar HAs na tailnet**. O Quests lista os nós ativos (fora
+celulares), manda um "ping" de descoberta (`{"v":1,"tipo":"info"}` em
 `/api/webhook/quests_amiga_pedido`, sem efeito colateral) nas portas escolhidas e mostra os
 HAs com Quests encontrados com o botão **Pedir amizade**. Não precisa decorar endereço nem
 trocar códigos.
+
+A lista de nós vem, em ordem, de:
+
+1. **LocalAPI do Tailscale (sem token):** tenta `GET /localapi/v0/status` em
+   `http://100.100.100.100`, `http://127.0.0.1:41112`, na URL configurada em
+   `configurar_tailscale(localapi=...)` e nos sockets locais
+   (`/run/tailscale/tailscaled.sock`, `/var/run/tailscale/tailscaled.sock`,
+   `/var/run/tailscaled.socket`). Funciona quando o `tailscaled` está acessível de dentro do
+   HA (mesmo host/namespace, socket montado ou um proxy local no host). Em HAOS com o
+   Tailscale rodando só no host/VM separada, a LocalAPI não é alcançável e cai no passo 2.
+2. **Token da API do Tailscale (opcional):** cole um token (admin.tailscale.com → Settings →
+   Keys; fica guardado só no seu HA e pode ser apagado no botão **Esquecer token**). Usa
+   `GET https://api.tailscale.com/api/v2/tailnet/-/devices`.
+3. Sem LocalAPI nem token: erro amigável pedindo o token ou o endereço manual.
 
 **Sem token (manual):**
 
