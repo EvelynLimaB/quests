@@ -16,6 +16,7 @@ from typing import Any
 
 CONVITE_PREFIXO = "QST1."
 WEBHOOK_PREFIXO = "quests_"
+WEBHOOK_PEDIDO = "quests_amiga_pedido"
 CABECALHO_QUANDO = "X-Quests-Quando"
 CABECALHO_ASSINATURA = "X-Quests-Assinatura"
 VALIDADE_SEGUNDOS = 600
@@ -43,6 +44,11 @@ def limpar_nome(valor: Any) -> str:
     return nome or "Casa"
 
 
+def token_valido(token: Any) -> bool:
+    texto = str(token or "")
+    return bool(texto) and len(texto) <= MAX_TOKEN and all(c in _TOKEN_OK for c in texto)
+
+
 def validar_url(valor: Any) -> str:
     url = str(valor or "").strip().rstrip("/")
     partes = urllib.parse.urlsplit(url)
@@ -51,6 +57,25 @@ def validar_url(valor: Any) -> str:
     if partes.query or partes.fragment:
         raise ValueError("O endereço não pode ter ? nem #.")
     return url
+
+
+def normalizar_endereco(valor: Any) -> str:
+    """Endereço digitado pela pessoa (ex.: gotei13:8085) -> URL http(s) válida."""
+    texto = str(valor or "").strip().rstrip("/")
+    if not texto:
+        raise ValueError("Informe o endereço do Home Assistant da amiga (ex.: gotei13:8085).")
+    if "://" not in texto:
+        texto = "http://" + texto
+    try:
+        return validar_url(texto)
+    except ValueError as err:
+        raise ValueError(
+            "Endereço inválido. Use o endereço na tailnet (ex.: gotei13:8085 ou http://100.64.0.10:8123)."
+        ) from err
+
+
+def url_pedido(base: Any) -> str:
+    return normalizar_endereco(base) + "/api/webhook/" + WEBHOOK_PEDIDO
 
 
 def codificar_convite(nome: Any, url: Any, token: str) -> str:
@@ -70,7 +95,7 @@ def decodificar_convite(codigo: Any) -> dict[str, str]:
     if not isinstance(dados, dict) or dados.get("v") != 1:
         raise ValueError("Este convite é de uma versão diferente do Quests.")
     token = str(dados.get("token") or "")
-    if not token or len(token) > MAX_TOKEN or any(c not in _TOKEN_OK for c in token):
+    if not token_valido(token):
         raise ValueError("Código de convite inválido.")
     try:
         url = validar_url(dados.get("url"))

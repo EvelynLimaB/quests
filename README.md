@@ -72,6 +72,12 @@ própria integração; a entry recarrega sozinha.
     — convite de amiga e lista de amigas (ver **Amigas** abaixo).
   - `enviar_amiga` — manda uma quest para o Home Assistant de uma amiga (`amiga`, `texto`,
     `moedas`, `mimo`, `prazo`, `repetir`).
+  - `pedir_amiga` — pede amizade pelo endereço da outra casa na tailnet (`endereco`,
+    `retorno` = o seu endereço na tailnet); `aceitar_pedido` / `recusar_pedido` — responde
+    a um pedido pendente (`pedido` = id).
+  - `configurar_tailscale` — salva o token da API do Tailscale e as portas a testar
+    (`token`, `portas`, `limpar_token`); `buscar_amigas` — lista os HAs com Quests na
+    tailnet (`retorno` = o seu endereço) para pedir amizade com um clique.
 - **Histórico**: `sensor.quests_historico` (estado = quantas entregas aprovadas estão
   guardadas; atributo `entregas` com as últimas 20, ex.: `22/12 22:34 — Comida 9: Lara → Eve
   (+5 Puppy Points, mimo: pirulito)`), persistido em `.storage/quests_historico` e mostrado no
@@ -103,6 +109,41 @@ Toda ação é conferida no backend pelo usuário autenticado (`context.user_id`
 Dá para mandar uma quest para o Home Assistant de outra pessoa (outra casa, outro banco de
 dados). Cada instância continua com as suas listas, moedas, histórico e notificações; o que
 atravessa é só a quest.
+
+### Jeito mais fácil: pedido de amizade pela tailnet (0.4.0)
+
+As duas casas precisam se enxergar no Tailscale (mesma tailnet ou nó compartilhado).
+
+**Busca automática (com token da API do Tailscale):** em **Busca automática na tailnet**, cole
+um token de API do Tailscale (admin.tailscale.com → Settings → Keys; fica guardado só no seu
+HA e pode ser apagado no botão **Esquecer token**) e ajuste as portas a testar (padrão
+`8123,8085`). Clique em **Buscar HAs na tailnet**: o Quests lista os nós ativos (fora
+celulares) pela API, manda um "ping" de descoberta (`{"v":1,"tipo":"info"}` em
+`/api/webhook/quests_amiga_pedido`, sem efeito colateral) nas portas escolhidas e mostra os
+HAs com Quests encontrados com o botão **Pedir amizade**. Não precisa decorar endereço nem
+trocar códigos.
+
+**Sem token (manual):**
+
+1. No painel Quests → **Amigas**, no campo **"Endereço deste Home Assistant na tailnet"**, deixe
+   o seu endereço que a outra casa alcança (ex.: `http://pc-eve:8123` ou
+   `http://100.81.206.22:8123`).
+2. Em **Adicionar amiga → Endereço da amiga**, digite o endereço da outra casa (ex.:
+   `gotei13:8085` — o `http://` é opcional, a porta é a do HA dela) e clique em **Pedir
+   amizade**. O seu HA chama `POST /api/webhook/quests_amiga_pedido` dela.
+3. No HA dela, a integração cria um **pedido de amizade**: chega notificação (se houver
+   aparelho configurado) e o painel mostra **Pedidos de amizade** com **Aceitar / Recusar**.
+4. Ao **Aceitar**, o HA dela responde assinado (HMAC com o convite embutido no pedido) no
+   webhook da sua casa: os dois lados se cadastram sozinhos, sem copiar código. O convite de
+   quem aceitou vira o canal de volta (é a pessoa logada que aceitou).
+5. Pronto: cada uma aparece em **Suas amigas** e já dá para enviar pelo formulário
+   **Enviar quest para amiga**.
+
+Pedidos não aceitos ficam numa lista de até 20; quem manda só é adicionado depois do aceite.
+Aceitar um pedido é confiar naquele endereço/nome — confira o nome mostrado antes de aceitar.
+Quem não tem acesso pela tailnet ainda pode usar o fluxo de convite `QST1...` abaixo.
+
+### Fluxo por convite (continua funcionando)
 
 1. **No HA da amiga** (painel Quests → **Amigas**): ela preenche o endereço deste HA na tailnet
    (ex.: `http://100.64.0.10:8123`, com o IP do Tailscale e a porta 8123), clica em **Gerar

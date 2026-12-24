@@ -30,7 +30,7 @@ revogar_convite:
   description: Invalida o convite de amiga da pessoa logada.
 listar_amigas:
   name: Listar amigas
-  description: Lista as amigas adicionadas e se há convite ativo.
+  description: Lista as amigas adicionadas, os pedidos de amizade pendentes e se há convite ativo.
 adicionar_amiga:
   name: Adicionar amiga
   description: Adiciona uma amiga a partir do código de convite (QST1...).
@@ -40,3 +40,18 @@ remover_amiga:
 enviar_amiga:
   name: Enviar quest para amiga
   description: Manda uma quest para o Home Assistant de outra pessoa pelo webhook dela.
+pedir_amiga:
+  name: Pedir amizade
+  description: Manda um pedido de amizade para outra instância na tailnet (pelo endereço dela, ex.: gotei13:8085).
+aceitar_pedido:
+  name: Aceitar pedido de amizade
+  description: Aceita um pedido de amizade pendente; os dois lados trocam os convites sozinhos.
+recusar_pedido:
+  name: Recusar pedido de amizade
+  description: Recusa um pedido de amizade pendente.
+configurar_tailscale:
+  name: Configurar busca no Tailscale
+  description: Salva o token da API do Tailscale (e as portas a testar) para a busca automática de HAs na tailnet.
+buscar_amigas:
+  name: Buscar HAs na tailnet
+  description: Lista os HAs com Quests na tailnet usando o token da API do Tailscale.

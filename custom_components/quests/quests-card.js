@@ -556,10 +556,17 @@ class QuestsAmigasCard extends HTMLElement {
     this._hass = null;
     this._cfg = null;
     this._amigas = [];
+    this._pedidos = [];
+    this._encontradas = [];
+    this._tsConfigurado = false;
+    this._tsToken = "";
+    this._tsPortasInput = "";
+    this._tsPortasCarregado = false;
     this._convite = "";
     this._temConvite = false;
     this._copiado = false;
     this._addConvite = "";
+    this._pedirEndereco = "";
     this._endereco = "";
     this._remover = null;
     this._erro = "";
@@ -626,7 +633,13 @@ class QuestsAmigasCard extends HTMLElement {
     try {
       const res = await this._servico("listar_amigas", {}, true);
       if (Array.isArray(res.amigas)) this._amigas = res.amigas;
+      if (Array.isArray(res.pedidos)) this._pedidos = res.pedidos;
       this._temConvite = !!res.convite_ativo;
+      this._tsConfigurado = !!res.tailscale_configurado;
+      if (!this._tsPortasCarregado) {
+        this._tsPortasInput = String(res.tailscale_portas || "8123,8085");
+        this._tsPortasCarregado = true;
+      }
     } catch (e) {
       this._erro = this._msgErro(e);
     }
@@ -640,6 +653,9 @@ class QuestsAmigasCard extends HTMLElement {
     if (!campo) return;
     if (campo === "add-convite") this._addConvite = el.value;
     else if (campo === "endereco") this._endereco = el.value;
+    else if (campo === "pedir-endereco") this._pedirEndereco = el.value;
+    else if (campo === "ts-token") this._tsToken = el.value;
+    else if (campo === "ts-portas") this._tsPortasInput = el.value;
     else if (campo in this._estado) this._estado[campo] = el.value;
   }
 
@@ -731,6 +747,86 @@ class QuestsAmigasCard extends HTMLElement {
       this._remover = null;
       this._erro = "";
       this._render();
+    } else if (acao === "pedir-amiga") {
+      const endereco = String(this._pedirEndereco || "").trim();
+      if (!endereco) {
+        this._erro = "Digite o endereço do Home Assistant da amiga (ex.: gotei13:8085).";
+        this._render();
+        return;
+      }
+      this._executar(async () => {
+        const res = await this._servico(
+          "pedir_amiga",
+          { endereco, retorno: String(this._endereco || "").trim() },
+          true
+        );
+        this._pedirEndereco = "";
+        this._status =
+          "Pedido enviado para " +
+          endereco +
+          ". Quando aceitarem, " +
+          ((res && res.nome) || "a amiga") +
+          " aparece em Suas amigas.";
+      });
+    } else if (acao === "salvar-tailscale") {
+      this._executar(async () => {
+        const res = await this._servico(
+          "configurar_tailscale",
+          {
+            token: String(this._tsToken || "").trim(),
+            portas: String(this._tsPortasInput || "").trim(),
+          },
+          true
+        );
+        this._tsToken = "";
+        this._tsConfigurado = !!res.configurado;
+        if (res.portas) this._tsPortasInput = String(res.portas);
+        this._tsPortasCarregado = true;
+        this._status = this._tsConfigurado ? "Token do Tailscale salvo." : "Portas salvas.";
+      });
+    } else if (acao === "esquecer-tailscale") {
+      this._executar(async () => {
+        const res = await this._servico("configurar_tailscale", { limpar_token: true }, true);
+        this._tsConfigurado = !!res.configurado;
+        this._status = "Token do Tailscale apagado deste HA.";
+      });
+    } else if (acao === "buscar-amigas") {
+      this._executar(async () => {
+        const res = await this._servico(
+          "buscar_amigas",
+          { retorno: String(this._endereco || "").trim() },
+          true
+        );
+        this._encontradas = Array.isArray(res.encontradas) ? res.encontradas : [];
+        this._status = this._encontradas.length
+          ? "Encontrei " + this._encontradas.length + " HA(s) com Quests na tailnet."
+          : "Nenhum HA com Quests respondeu nas portas " + String(this._tsPortasInput || "8123,8085") + ".";
+      });
+    } else if (acao === "pedir-encontrada") {
+      const url = String(el.dataset.url || "").trim();
+      if (!url) return;
+      this._executar(async () => {
+        const res = await this._servico(
+          "pedir_amiga",
+          { endereco: url, retorno: String(this._endereco || "").trim() },
+          true
+        );
+        this._encontradas = (this._encontradas || []).filter((x) => x.url !== url);
+        this._status = "Pedido enviado para " + ((res && res.nome) || url) + ".";
+      });
+    } else if (acao === "aceitar-pedido") {
+      this._executar(async () => {
+        const res = await this._servico("aceitar_pedido", { pedido: id }, true);
+        const nome = ((res && res.amiga) || {}).nome || "";
+        this._status = "Amizade aceita" + (nome ? " com " + nome : "") + ".";
+        await this._carregar();
+      });
+    } else if (acao === "recusar-pedido") {
+      this._executar(async () => {
+        await this._servico("recusar_pedido", { pedido: id }, false);
+        this._status = "Pedido recusado.";
+        await this._carregar();
+      });
     } else if (acao === "enviar-amiga") {
       const st = this._estado;
       const texto = String(st.texto || "").trim();
@@ -826,6 +922,56 @@ class QuestsAmigasCard extends HTMLElement {
           })
           .join("")
       : `<div class="vazio">Nenhuma amiga adicionada ainda.</div>`;
+    const encontradas = this._encontradas || [];
+    const listaEncontradas = encontradas.length
+      ? encontradas
+          .map(
+            (e) => `<div class="amiga">
+              <span>${esc(e.nome || "Casa")} <span class="meta">${esc(e.url || "")}</span></span>
+              <span class="acoes"><button class="primario" data-acao="pedir-encontrada" data-url="${esc(e.url || "")}" ${this._busy ? "disabled" : ""}>Pedir amizade</button></span>
+            </div>`
+          )
+          .join("")
+      : "";
+    const blocoBusca = `<div class="bloco">
+      <div class="subtitulo">Busca automática na tailnet</div>
+      <div class="meta">${
+        this._tsConfigurado
+          ? "Token da API do Tailscale configurado neste HA."
+          : "Cole um token da API do Tailscale (admin.tailscale.com → Settings → Keys) para achar os outros HAs sozinho. Ele fica guardado só aqui."
+      }</div>
+      ${
+        this._tsConfigurado
+          ? ""
+          : `<div class="campo"><label>Token da API do Tailscale</label>
+             <input data-campo="ts-token" type="text" value="${esc(this._tsToken || "")}" placeholder="tskey-api-..." autocomplete="off"></div>`
+      }
+      <div class="campo"><label>Portas a testar (separadas por vírgula)</label>
+        <input data-campo="ts-portas" type="text" value="${esc(this._tsPortasInput || "8123,8085")}"></div>
+      <div class="acoes">
+        <button data-acao="salvar-tailscale" ${this._busy ? "disabled" : ""}>${this._tsConfigurado ? "Salvar portas" : "Salvar token"}</button>
+        <button class="primario" data-acao="buscar-amigas" ${this._busy ? "disabled" : ""}>Buscar HAs na tailnet</button>
+        ${this._tsConfigurado ? `<button class="ghost" data-acao="esquecer-tailscale" ${this._busy ? "disabled" : ""}>Esquecer token</button>` : ""}
+      </div>
+      ${listaEncontradas}
+    </div>`;
+    const pedidos = this._pedidos || [];
+    const blocoPedidos = pedidos.length
+      ? `<div class="bloco">
+          <div class="subtitulo">Pedidos de amizade</div>
+          ${pedidos
+            .map(
+              (p) => `<div class="amiga">
+                <span>${esc(p.pessoa || "Amiga")} <span class="meta">(${esc(p.nome || "Casa")})</span></span>
+                <span class="acoes">
+                  <button class="primario" data-acao="aceitar-pedido" data-id="${esc(p.id)}" ${this._busy ? "disabled" : ""}>Aceitar</button>
+                  <button class="perigo" data-acao="recusar-pedido" data-id="${esc(p.id)}" ${this._busy ? "disabled" : ""}>Recusar</button>
+                </span>
+              </div>`
+            )
+            .join("")}
+        </div>`
+      : "";
     this.shadowRoot.innerHTML = `<style>${ESTILO}</style>
       <div class="card">
         <div class="titulo">Amigas</div>
@@ -843,11 +989,17 @@ class QuestsAmigasCard extends HTMLElement {
           <div class="acoes">${botoesConvite}</div>
           ${areaConvite}
         </div>
+        ${blocoPedidos}
+        ${blocoBusca}
         <div class="bloco">
           <div class="subtitulo">Adicionar amiga</div>
           <div class="campo"><label>Código de convite dela (QST1...)</label>
             <input data-campo="add-convite" type="text" value="${esc(this._addConvite || "")}" placeholder="QST1..."></div>
           <div class="acoes"><button class="primario" data-acao="adicionar-amiga" ${this._busy ? "disabled" : ""}>Adicionar amiga</button></div>
+          <div class="meta">Ou peça amizade pelo endereço da outra casa na tailnet (ela aceita no painel dela):</div>
+          <div class="campo"><label>Endereço da amiga (ex.: gotei13:8085)</label>
+            <input data-campo="pedir-endereco" type="text" value="${esc(this._pedirEndereco || "")}" placeholder="gotei13:8085"></div>
+          <div class="acoes"><button data-acao="pedir-amiga" ${this._busy ? "disabled" : ""}>Pedir amizade</button></div>
         </div>
         <div class="bloco">
           <div class="subtitulo">Suas amigas</div>
@@ -865,5 +1017,5 @@ window.customCards = window.customCards || [];
 window.customCards.push(
   { type: "quests-integracao-list", name: "Quests - lista", description: "Lista de quests/mimos com permissões" },
   { type: "quests-integracao-form", name: "Quests - formulário", description: "Formulário de nova quest ou recompensa" },
-  { type: "quests-integracao-amigas", name: "Quests - amigas", description: "Convite, amigas e envio de quest para outra casa" }
+  { type: "quests-integracao-amigas", name: "Quests - amigas", description: "Convite, pedido de amizade, amigas e envio de quest para outra casa" }
 );
