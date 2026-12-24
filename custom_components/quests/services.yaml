@@ -42,7 +42,7 @@ enviar_amiga:
   description: Manda uma quest para o Home Assistant de outra pessoa pelo webhook dela.
 pedir_amiga:
   name: Pedir amizade
-  description: Manda um pedido de amizade para outra instância na tailnet (pelo endereço dela, ex.: gotei13:8085).
+  description: "Manda um pedido de amizade para outra instância na tailnet (pelo endereço dela, ex.: gotei13:8085)."
 aceitar_pedido:
   name: Aceitar pedido de amizade
   description: Aceita um pedido de amizade pendente; os dois lados trocam os convites sozinhos.
